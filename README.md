@@ -68,6 +68,8 @@ Saved presets can be renamed, edited and deleted in **Manage Presets…**:
 
 This builds `build/HeadsetBar.app` (with the driver and helper inside) and the `build/hs80ctl` test tool. Requires Xcode 26 command line tools.
 
+To package it as `build/HeadsetBar-<version>.dmg` with the drag-to-Applications window, run `./dmg/make-dmg.sh` afterwards (lets Terminal control Finder to lay out the window).
+
 `hs80ctl` controls the headset from the terminal: `status`, `color R G B`, `rainbow SECONDS`, `release`, `sidetone on|off|0-100`, `mic 0-100|mute|unmute`, `watch SECONDS`.
 
 ## How it works
