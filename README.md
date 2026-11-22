@@ -6,6 +6,12 @@ Uses about 50 MB of memory and well under 1% CPU. The installed app, audio drive
 
 > Unofficial project, not affiliated with or endorsed by Corsair. "Corsair", "HS80" and "iCUE" are trademarks of their owners.
 
+<p align="center">
+  <img src="docs/screenshots/lighting.png" width="260" alt="Lighting tab">
+  <img src="docs/screenshots/mic.png" width="260" alt="Mic tab">
+  <img src="docs/screenshots/eq.png" width="260" alt="EQ tab">
+</p>
+
 ## Features
 
 **Lighting**
@@ -37,10 +43,22 @@ Uses about 50 MB of memory and well under 1% CPU. The installed app, audio drive
 ## Install
 
 1. Download `HeadsetBar-1.0.0.zip` from [Releases](../../releases), unzip it and move **HeadsetBar.app** to Applications.
-2. The app is not notarized. On first launch, right-click it and choose **Open**, or allow it under **System Settings → Privacy & Security**.
+2. The app is not notarized, so macOS blocks it on first launch. Remove the download quarantine in Terminal:
+
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/HeadsetBar.app
+   ```
+
+   Or allow it under **System Settings → Privacy & Security** after the first launch attempt.
 3. For the EQ, open the **EQ** tab and click **Install Driver…** (asks for your administrator password). Select **HS80 EQ (HeadsetBar)** as the output, or let HeadsetBar switch to it.
 
 To remove the driver, use **Uninstall Audio Driver…** in the EQ tab's preset menu.
+
+Saved presets can be renamed, edited and deleted in **Manage Presets…**:
+
+<p align="center">
+  <img src="docs/screenshots/presets.png" width="560" alt="Manage Presets window">
+</p>
 
 ## Build from source
 
