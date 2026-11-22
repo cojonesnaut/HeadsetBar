@@ -42,7 +42,7 @@ Uses about 50 MB of memory and well under 1% CPU. The installed app, audio drive
 
 ## Install
 
-1. Download `HeadsetBar-1.0.0.zip` from [Releases](../../releases), unzip it and move **HeadsetBar.app** to Applications.
+1. Download `HeadsetBar-1.0.0.dmg` from [Releases](../../releases), open it and drag **HeadsetBar.app** onto **Applications** (a `.zip` is there too).
 2. The app is not notarized, so macOS blocks it on first launch. Remove the download quarantine in Terminal:
 
    ```bash
