@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleExecutable</key><string>HeadsetBarAudio</string>
+    <key>CFBundleIdentifier</key><string>local.headsetbar.driver</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleName</key><string>HeadsetBarAudio</string>
+    <key>CFBundlePackageType</key><string>BNDL</string>
+    <key>CFBundleShortVersionString</key><string>0.1</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>CFPlugInFactories</key>
+    <dict>
+        <key>8E0B3B6A-3F0B-4C44-9C2C-4E2D8A1F0A88</key><string>HeadsetBarAudio_Create</string>
+    </dict>
+    <key>CFPlugInTypes</key>
+    <dict>
+        <!-- kAudioServerPlugInTypeUUID -->
+        <key>443ABAB8-E7B3-491A-B985-BEB9187030DB</key>
+        <array><string>8E0B3B6A-3F0B-4C44-9C2C-4E2D8A1F0A88</string></array>
+    </dict>
+    <!-- The driver runs sandboxed inside coreaudiod; it may only reach these Mach services. -->
+    <key>AudioServerPlugIn_MachServices</key>
+    <array><string>local.headsetbar.audio</string></array>
+</dict>
+</plist>

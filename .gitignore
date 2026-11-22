@@ -1,0 +1,8 @@
+.build/
+build/
+.swiftpm/
+*.xcodeproj/
+.DS_Store
+# iCUE protocol logger: compiled library and captured logs
+tools/hidlog/*.dylib
+tools/hidlog/capture*.txt

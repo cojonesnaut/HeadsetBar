@@ -1,0 +1,66 @@
+# HeadsetBar
+
+A small native macOS menu bar app for the **Corsair HS80 RGB USB** headset: lighting, microphone, sidetone and a system-wide EQ, without iCUE.
+
+Uses about 50 MB of memory and well under 1% CPU. The installed app, audio driver and helper take under 5 MB on disk.
+
+> Unofficial project, not affiliated with or endorsed by Corsair. "Corsair", "HS80" and "iCUE" are trademarks of their owners.
+
+## Features
+
+**Lighting**
+- Effects: Solid, Breathe, Rainbow, Color Shift, Color Pulse, Gradient, Watercolor, Audio Reactive
+- Brightness and speed, custom colors and palettes
+- Mute Light: logo turns a chosen color while the mic is muted
+- Lights off while the Mac is idle (display asleep, Mac asleep, screen locked)
+
+**Mic**
+- Mute (follows the headset's mute button) and mic level
+- Mute reminder: a flash on the logo, a soft sound, or both, at a chosen interval
+- Sidetone on/off and level (silenced automatically while the mic is muted)
+- Menu bar icon turns into a red crossed-out mic while muted
+
+**EQ**
+- 10-band EQ (32 Hz – 16 kHz, ±12 dB) with built-in presets and your own saved presets
+- Runs through a small audio driver, so it never asks for permission to record system audio
+
+**General**
+- Liquid Glass popover on macOS 26
+- Open at Login
+
+## Requirements
+
+- macOS 26 or later on Apple silicon
+- Corsair HS80 RGB USB headset
+- Quit iCUE while using HeadsetBar; both try to control the headset
+
+## Install
+
+1. Download `HeadsetBar-1.0.0.zip` from [Releases](../../releases), unzip it and move **HeadsetBar.app** to Applications.
+2. The app is not notarized. On first launch, right-click it and choose **Open**, or allow it under **System Settings → Privacy & Security**.
+3. For the EQ, open the **EQ** tab and click **Install Driver…** (asks for your administrator password). Select **HS80 EQ (HeadsetBar)** as the output, or let HeadsetBar switch to it.
+
+To remove the driver, use **Uninstall Audio Driver…** in the EQ tab's preset menu.
+
+## Build from source
+
+```bash
+./build-app.sh
+```
+
+This builds `build/HeadsetBar.app` (with the driver and helper inside) and the `build/hs80ctl` test tool. Requires Xcode 26 command line tools.
+
+`hs80ctl` controls the headset from the terminal: `status`, `color R G B`, `rainbow SECONDS`, `release`, `sidetone on|off|0-100`, `mic 0-100|mute|unmute`, `watch SECONDS`.
+
+## How it works
+
+- **Lighting** talks to the headset over HID (vendor usage page `0xFFC5`). `C8 01` takes software control, `CB n (led, level)…` sets the red (`0x1C`), green (`0x16`) and blue (`0x17`) channels at levels 0–`0x54`.
+- **Mute button** arrives as input report `0x64` (byte 1, bit `0x02` while held). The headset doesn't mute itself; the app toggles the mic's mute.
+- **Mic and sidetone** use the headset's standard USB audio controls through CoreAudio. Sidetone is driven by the play-through level only: the HS80's play-through mute control flips unpredictably (also on every mic mute/unmute), and several quick level changes in a row are audible as a buzz.
+- **EQ**: an AudioServerPlugIn driver exposes the "HS80 EQ (HeadsetBar)" output and writes audio into shared memory. A small helper (a LaunchDaemon running as your user) reads it, applies the EQ and plays it on the headset.
+
+`tools/hidlog` holds the small logger that was used to observe iCUE's HID traffic.
+
+## License
+
+[GPL-3.0](LICENSE)
