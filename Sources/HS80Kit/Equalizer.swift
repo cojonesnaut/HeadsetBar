@@ -143,4 +143,25 @@ struct Biquad {
         }
         return Biquad(b0: Float(b0 / a0), b1: Float(b1 / a0), b2: Float(b2 / a0), a1: Float(a1 / a0), a2: Float(a2 / a0))
     }
+
+    /// Gain in dB at `frequency`.
+    func gainDB(at frequency: Double, sampleRate: Double) -> Double {
+        let w = 2 * Double.pi * frequency / sampleRate
+        let (c1, s1, c2, s2) = (cos(w), sin(w), cos(2 * w), sin(2 * w))
+        // H(e^jw) = (b0 + b1 e^-jw + b2 e^-2jw) / (1 + a1 e^-jw + a2 e^-2jw)
+        let nr = Double(b0) + Double(b1) * c1 + Double(b2) * c2, ni = -(Double(b1) * s1 + Double(b2) * s2)
+        let dr = 1 + Double(a1) * c1 + Double(a2) * c2, di = -(Double(a1) * s1 + Double(a2) * s2)
+        return 10 * log10((nr * nr + ni * ni) / max(dr * dr + di * di, 1e-30))
+    }
+
+    /// Highest gain (dB) of a cascade of filters over the audible range.
+    static func peakGainDB(of filters: [Biquad], sampleRate: Double) -> Double {
+        let steps = 480, lo = log10(10.0), hi = log10(min(20000, sampleRate * 0.49))
+        var peak = -Double.infinity
+        for k in 0...steps {
+            let f = pow(10, lo + (hi - lo) * Double(k) / Double(steps))
+            peak = max(peak, filters.reduce(0) { $0 + $1.gainDB(at: f, sampleRate: sampleRate) })
+        }
+        return peak
+    }
 }

@@ -50,6 +50,7 @@ final class Player {
     private var deviceID = AudioObjectID(kAudioObjectUnknown)
     private var driverRunning = false
     private var stopWork: DispatchWorkItem?
+    private lazy var aliveListener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.reconcile() }
 
     init(ring: OpaquePointer) {
         self.ring = ring
@@ -78,10 +79,46 @@ final class Player {
     /// Start, stop or retarget output so it matches "driver running" + "headset present".
     func reconcile() {
         let headset = HeadsetAudio.findHeadset() ?? AudioObjectID(kAudioObjectUnknown)
-        let shouldRun = driverRunning && headset != kAudioObjectUnknown
-        if !shouldRun || headset != deviceID { stopOutput() }
+        let shouldRun = driverRunning && headset != kAudioObjectUnknown && Self.isAlive(headset)
+        // Also restart if the output unit has wandered off the headset (see `currentDeviceChanged`).
+        if !shouldRun || headset != deviceID || !unitIsOnHeadset { stopOutput() }
         if shouldRun && unit == nil { startOutput(device: headset) }
     }
+
+    /// True while the output unit really plays to the headset it was started on.
+    ///
+    /// When the device an output unit plays to goes away (sleep, USB reconnect, coreaudiod
+    /// restarting), the unit can fall back to the system default output. That is usually the
+    /// "HS80 EQ" device itself, so the helper would play its own output back into the driver:
+    /// a feedback loop that turns everything into a buzzy, smeared mess (and can grow louder).
+    private var unitIsOnHeadset: Bool {
+        guard let unit else { return true }
+        var current = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        let rc = AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &current, &size)
+        return rc == noErr && current == deviceID
+    }
+
+    /// The output unit switched devices on its own: stop it right away, then start again on the headset.
+    fileprivate func currentDeviceChanged() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !unitIsOnHeadset else { return }
+            log.error("output left the headset; restarting it")
+            stopOutput()
+            reconcile()
+        }
+    }
+
+    private static func isAlive(_ device: AudioObjectID) -> Bool {
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceIsAlive,
+                                              mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var alive: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        return AudioObjectGetPropertyData(device, &addr, 0, nil, &size, &alive) == noErr && alive != 0
+    }
+
+    private static let aliveAddress = AudioObjectPropertyAddress(
+        mSelector: kAudioDevicePropertyDeviceIsAlive, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
 
     private func startOutput(device: AudioObjectID) {
         var desc = AudioComponentDescription(componentType: kAudioUnitType_Output, componentSubType: kAudioUnitSubType_HALOutput,
@@ -107,6 +144,19 @@ final class Player {
         AudioUnitSetProperty(au, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb,
                              UInt32(MemoryLayout<AURenderCallbackStruct>.size))
 
+        // Never play anywhere but the headset we asked for.
+        var current = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        guard AudioUnitGetProperty(au, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &current, &size) == noErr,
+              current == device else {
+            log.error("output unit didn't take device \(device)")
+            AudioComponentInstanceDispose(au)
+            return
+        }
+        AudioUnitAddPropertyListener(au, kAudioOutputUnitProperty_CurrentDevice, { refCon, _, _, _, _ in
+            Unmanaged<Player>.fromOpaque(refCon).takeUnretainedValue().currentDeviceChanged()
+        }, Unmanaged.passUnretained(self).toOpaque())
+
         reader.pointee = HBReader()
         guard AudioUnitInitialize(au) == noErr, AudioOutputUnitStart(au) == noErr else {
             log.error("couldn't start output on device \(device)")
@@ -115,6 +165,8 @@ final class Player {
         }
         unit = au
         deviceID = device
+        var aliveAddr = Self.aliveAddress
+        AudioObjectAddPropertyListenerBlock(device, &aliveAddr, .main, aliveListener)
         log.info("playing to headset (device \(device))")
     }
 
@@ -123,6 +175,8 @@ final class Player {
         AudioOutputUnitStop(au)
         AudioUnitUninitialize(au)
         AudioComponentInstanceDispose(au)
+        var aliveAddr = Self.aliveAddress
+        AudioObjectRemovePropertyListenerBlock(deviceID, &aliveAddr, .main, aliveListener)
         unit = nil
         deviceID = AudioObjectID(kAudioObjectUnknown)
         log.info("stopped headset output")

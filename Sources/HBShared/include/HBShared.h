@@ -12,7 +12,11 @@ typedef struct HBRing HBRing;
 
 /// Per-reader state; zero-initialise before first use.
 typedef struct {
-    int64_t readPos;
+    int64_t readPos;    // integer part of the read position (absolute frame)
+    double frac;        // fractional part of the read position, 0 <= frac < 1
+    double fill;        // smoothed buffer level (frames between read position and write head)
+    double maxStep;     // largest recent write-head jump between two reads (slowly forgotten)
+    int64_t lastWrite;  // write head seen by the previous read
     uint32_t generation;
     int32_t primed;
 } HBReader;
@@ -20,9 +24,10 @@ typedef struct {
 /// Allocates a zeroed, page-aligned ring that can be shared with xpc_shmem_create.
 HBRing *_Nullable hb_ring_create(uint32_t capacityFrames, uint32_t sampleRate, size_t *_Nonnull outBytes);
 
-/// Reads `frames` frames into separate left/right buffers, keeping roughly `targetLatency`
-/// frames of buffer. Outputs silence when the writer is idle. Corrects slow clock drift
-/// between the writer and the output device by skipping or repeating single frames.
+/// Reads `frames` frames into separate left/right buffers, keeping at least `targetLatency`
+/// frames of buffer (more when the writer delivers in bigger blocks). Outputs silence when the
+/// writer is idle. Corrects slow clock drift between the writer and the output device by
+/// resampling very slightly (at most ±0.2 %), never by skipping or repeating frames.
 void hb_ring_read(HBRing *_Nonnull ring, HBReader *_Nonnull reader, float *_Nonnull left, float *_Nonnull right,
                   uint32_t frames, uint32_t targetLatency);
 

@@ -5,12 +5,16 @@
 // shared-memory ring buffer provided by the HeadsetBar audio helper (Mach service
 // HB_SERVICE_NAME). The helper applies the EQ and plays the result on the real headset.
 // No input streams exist, so nothing ever records anything.
+//
+// Audio the helper itself plays to this device is dropped: it would loop straight back into
+// the ring (helper → device → ring → helper) and smear everything into a buzz.
 
 #include <CoreAudio/AudioServerPlugIn.h>
 #include <dispatch/dispatch.h>
 #include <mach/mach_time.h>
 #include <math.h>
 #include <os/log.h>
+#include <string.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <xpc/xpc.h>
@@ -61,6 +65,29 @@ static _Atomic(struct HBRing *) gRing = NULL;
 static xpc_connection_t gConnection = NULL;
 static dispatch_queue_t gQueue = NULL;
 
+// IO clients (apps playing to the device), to recognise the helper among them.
+#define kMaxClients 64
+static struct { UInt32 client; pid_t pid; } gClients[kMaxClients];
+static UInt32 gClientCount = 0;     // guarded by gStateMutex
+static pid_t gHelperPID = 0;        // guarded by gStateMutex
+static _Atomic int64_t gHelperClient = -1;  // read on the IO thread; -1 = helper isn't a client
+static float gLastGain = 1.0f;      // IO thread only: gain at the end of the previous cycle
+
+// Call with gStateMutex held.
+static void UpdateHelperClient(void) {
+    int64_t found = -1;
+    for (UInt32 i = 0; i < gClientCount && gHelperPID > 0; i++)
+        if (gClients[i].pid == gHelperPID) { found = gClients[i].client; break; }
+    atomic_store(&gHelperClient, found);
+}
+
+static void SetHelperPID(pid_t pid) {
+    pthread_mutex_lock(&gStateMutex);
+    gHelperPID = pid;
+    UpdateHelperClient();
+    pthread_mutex_unlock(&gStateMutex);
+}
+
 // MARK: - Helper connection
 
 static void SendIOState(int running);
@@ -81,6 +108,7 @@ static void RequestRing(void) {
             return;
         }
         atomic_store(&gRing, (struct HBRing *)addr);
+        if (gConnection) SetHelperPID(xpc_connection_get_pid(gConnection));
         os_log(gLog, "connected to helper ring (%zu bytes)", size);
     });
     xpc_release(msg);
@@ -91,12 +119,17 @@ static void EnsureConnection(void) {
     gConnection = xpc_connection_create_mach_service(HB_SERVICE_NAME, gQueue, 0);
     xpc_connection_set_event_handler(gConnection, ^(xpc_object_t event) {
         if (event == XPC_ERROR_CONNECTION_INTERRUPTED) {
-            // Helper restarted: it has a new ring now.
+            // Helper restarted: it has a new ring (and a new pid) now.
             atomic_store(&gRing, NULL);
+            SetHelperPID(0);
             RequestRing();
-            if (gIORunning) SendIOState(1);
+            pthread_mutex_lock(&gStateMutex);
+            int running = gIORunning > 0;
+            pthread_mutex_unlock(&gStateMutex);
+            if (running) SendIOState(1);
         } else if (event == XPC_ERROR_CONNECTION_INVALID) {
             atomic_store(&gRing, NULL);
+            SetHelperPID(0);
             if (gConnection) { xpc_release(gConnection); gConnection = NULL; }
         }
     });
@@ -328,8 +361,8 @@ static ULONG HB_Release(void *inDriver);
 static OSStatus HB_Initialize(AudioServerPlugInDriverRef inDriver, AudioServerPlugInHostRef inHost);
 static OSStatus HB_CreateDevice(AudioServerPlugInDriverRef d, CFDictionaryRef desc, const AudioServerPlugInClientInfo *ci, AudioObjectID *out) { return kAudioHardwareUnsupportedOperationError; }
 static OSStatus HB_DestroyDevice(AudioServerPlugInDriverRef d, AudioObjectID dev) { return kAudioHardwareUnsupportedOperationError; }
-static OSStatus HB_AddDeviceClient(AudioServerPlugInDriverRef d, AudioObjectID dev, const AudioServerPlugInClientInfo *ci) { return kAudioHardwareNoError; }
-static OSStatus HB_RemoveDeviceClient(AudioServerPlugInDriverRef d, AudioObjectID dev, const AudioServerPlugInClientInfo *ci) { return kAudioHardwareNoError; }
+static OSStatus HB_AddDeviceClient(AudioServerPlugInDriverRef d, AudioObjectID dev, const AudioServerPlugInClientInfo *ci);
+static OSStatus HB_RemoveDeviceClient(AudioServerPlugInDriverRef d, AudioObjectID dev, const AudioServerPlugInClientInfo *ci);
 static OSStatus HB_PerformConfigChange(AudioServerPlugInDriverRef d, AudioObjectID dev, UInt64 action, void *info) { return kAudioHardwareNoError; }
 static OSStatus HB_AbortConfigChange(AudioServerPlugInDriverRef d, AudioObjectID dev, UInt64 action, void *info) { return kAudioHardwareNoError; }
 static Boolean HB_HasProperty(AudioServerPlugInDriverRef d, AudioObjectID obj, pid_t pid, const AudioObjectPropertyAddress *a);
@@ -494,6 +527,35 @@ static OSStatus HB_SetPropertyData(AudioServerPlugInDriverRef d, AudioObjectID o
     return kAudioHardwareUnknownPropertyError;
 }
 
+// MARK: - Clients
+
+static OSStatus HB_AddDeviceClient(AudioServerPlugInDriverRef d, AudioObjectID dev, const AudioServerPlugInClientInfo *ci) {
+    if (!ci) return kAudioHardwareNoError;
+    pthread_mutex_lock(&gStateMutex);
+    if (gClientCount < kMaxClients) {
+        gClients[gClientCount].client = ci->mClientID;
+        gClients[gClientCount].pid = ci->mProcessID;
+        gClientCount++;
+    }
+    UpdateHelperClient();
+    pthread_mutex_unlock(&gStateMutex);
+    return kAudioHardwareNoError;
+}
+
+static OSStatus HB_RemoveDeviceClient(AudioServerPlugInDriverRef d, AudioObjectID dev, const AudioServerPlugInClientInfo *ci) {
+    if (!ci) return kAudioHardwareNoError;
+    pthread_mutex_lock(&gStateMutex);
+    for (UInt32 i = 0; i < gClientCount; i++) {
+        if (gClients[i].client == ci->mClientID) {
+            gClients[i] = gClients[--gClientCount];
+            break;
+        }
+    }
+    UpdateHelperClient();
+    pthread_mutex_unlock(&gStateMutex);
+    return kAudioHardwareNoError;
+}
+
 // MARK: - IO
 
 static OSStatus HB_StartIO(AudioServerPlugInDriverRef d, AudioObjectID dev, UInt32 client) {
@@ -504,6 +566,7 @@ static OSStatus HB_StartIO(AudioServerPlugInDriverRef d, AudioObjectID dev, UInt
         gAnchorHostTime = mach_absolute_time();
         struct HBRing *r = atomic_load(&gRing);
         if (r) atomic_fetch_add(&r->generation, 1);  // new timeline: helper resyncs
+        gLastGain = atomic_load(&gMuted) ? 0.0f : atomic_load(&gVolumeGain);
         dispatch_async(gQueue, ^{ EnsureConnection(); SendIOState(1); });
     }
     pthread_mutex_unlock(&gStateMutex);
@@ -533,16 +596,24 @@ static OSStatus HB_GetZeroTimeStamp(AudioServerPlugInDriverRef d, AudioObjectID 
 }
 
 static OSStatus HB_WillDoIOOperation(AudioServerPlugInDriverRef d, AudioObjectID dev, UInt32 client, UInt32 op, Boolean *will, Boolean *inPlace) {
-    *will = op == kAudioServerPlugInIOOperationWriteMix;
+    // ProcessOutput: each client's audio before mixing (to drop the helper's own output).
+    *will = op == kAudioServerPlugInIOOperationWriteMix || op == kAudioServerPlugInIOOperationProcessOutput;
     *inPlace = true;
     return kAudioHardwareNoError;
 }
 
 static OSStatus HB_DoIOOperation(AudioServerPlugInDriverRef d, AudioObjectID dev, AudioObjectID stream, UInt32 client, UInt32 op, UInt32 frames, const AudioServerPlugInIOCycleInfo *info, void *mainBuf, void *secondaryBuf) {
-    if (op != kAudioServerPlugInIOOperationWriteMix || !mainBuf) return kAudioHardwareNoError;
+    if (!mainBuf) return kAudioHardwareNoError;
+    if (op == kAudioServerPlugInIOOperationProcessOutput) {
+        if ((int64_t)client == atomic_load(&gHelperClient)) memset(mainBuf, 0, (size_t)frames * kChannels * sizeof(float));
+        return kAudioHardwareNoError;
+    }
+    if (op != kAudioServerPlugInIOOperationWriteMix) return kAudioHardwareNoError;
     struct HBRing *r = atomic_load_explicit(&gRing, memory_order_acquire);
     if (!r || !atomic_load(&gStreamActive)) return kAudioHardwareNoError;
+    // Volume and mute changes ramp over one IO cycle instead of jumping (no zipper noise).
     const float gain = atomic_load(&gMuted) ? 0.0f : atomic_load(&gVolumeGain);
-    hb_ring_write(r, (int64_t)info->mOutputTime.mSampleTime, (const float *)mainBuf, frames, gain);
+    hb_ring_write(r, (int64_t)info->mOutputTime.mSampleTime, (const float *)mainBuf, frames, gLastGain, gain);
+    gLastGain = gain;
     return kAudioHardwareNoError;
 }

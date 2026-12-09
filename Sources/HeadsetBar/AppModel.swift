@@ -80,7 +80,7 @@ final class AppModel: ObservableObject {
                 audio.setMicLevel(settings.micLevel)
             }
             if settings.sidetoneOn != oldValue.sidetoneOn {
-                applySidetone()
+                applySidetone(resetSwitch: true)  // switching it on is also the way to fix it by hand
             } else if settings.sidetoneLevel != oldValue.sidetoneLevel, audio.isConnected,
                       settings.sidetoneOn, !micMuted {
                 audio.setSidetoneLevel(settings.sidetoneLevel)  // slider drag: just the new level
@@ -113,6 +113,8 @@ final class AppModel: ObservableObject {
         didSet { if isIdle != oldValue { applyLighting() } }
     }
     private var pendingSidetone: DispatchWorkItem?
+    /// Headset device the mic level and sidetone were last applied to.
+    private var appliedAudioDevice: AudioObjectID?
     private var reminderTimer: Timer?
     private var flashStart: Date?
     private static let flashDuration = 0.9  // three quick blinks
@@ -156,7 +158,9 @@ final class AppModel: ObservableObject {
             let wasConnected = audioConnected
             audioConnected = audio.isConnected
             micMuted = audio.micMuted ?? false
-            if audioConnected && !wasConnected { applyAudio() }
+            // A new device ID without a disconnect means coreaudiod restarted and rewrote the
+            // headset's controls from its own saved values: put ours back.
+            if audioConnected && (!wasConnected || audio.deviceID != appliedAudioDevice) { applyAudio() }
             routeEQ()  // headset or driver came or went
         }
 
@@ -358,6 +362,7 @@ final class AppModel: ObservableObject {
             guard let self else { return }
             driverBusy = false
             refreshFromDevice()
+            applyAudio()  // coreaudiod restarted and restored its own saved headset settings
             lastRouting = nil
             applyEQ()
         }
@@ -365,6 +370,7 @@ final class AppModel: ObservableObject {
 
     private func applyAudio() {
         guard audio.isConnected else { return }
+        appliedAudioDevice = audio.deviceID
         audio.setMicLevel(settings.micLevel)
         applySidetone()
     }
@@ -387,9 +393,9 @@ final class AppModel: ObservableObject {
 
     /// Sidetone is only on when the switch is on and the mic isn't muted.
     /// It's driven by the level alone (0 = off); see `HeadsetAudio.setSidetone(level:)`.
-    private func applySidetone() {
+    private func applySidetone(resetSwitch: Bool = false) {
         guard audio.isConnected else { return }
-        audio.setSidetone(level: sidetoneShouldBeOn ? settings.sidetoneLevel : nil)
+        audio.setSidetone(level: sidetoneShouldBeOn ? settings.sidetoneLevel : nil, resetSwitch: resetSwitch)
     }
 
     private var muteLightActive: Bool { settings.muteLight && micMuted }

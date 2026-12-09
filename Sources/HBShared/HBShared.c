@@ -50,44 +50,118 @@ static void silence(float *l, float *r, uint32_t from, uint32_t to) {
     for (uint32_t i = from; i < to; i++) { l[i] = 0; r[i] = 0; }
 }
 
+// 4-point cubic Hermite (Catmull-Rom) between x0 and x1; t = 0 returns x0 exactly.
+static inline float hermite(float xm1, float x0, float x1, float x2, float t) {
+    const float c1 = 0.5f * (x1 - xm1);
+    const float c2 = xm1 - 2.5f * x0 + 2.0f * x1 - 0.5f * x2;
+    const float c3 = 0.5f * (x2 - xm1) + 1.5f * (x0 - x1);
+    return ((c3 * t + c2) * t + c1) * t + x0;
+}
+
+// How fast drift is corrected: an error of E frames changes the playback rate by E * kGain,
+// i.e. it is worked off with a ~5 s time constant. Bounded to ±0.2 % (inaudible).
+#define HB_DRIFT_TIME_CONSTANT 5.0
+#define HB_MAX_RATE_OFFSET 0.002
+// The buffer level is averaged over ~0.5 s: it jumps by a whole writer block at every write,
+// and reacting to that jitter is exactly what must not happen.
+#define HB_FILL_SMOOTHING_SECONDS 0.5
+
+static void reset_reader(HBReader *s, int64_t w, uint32_t gen) {
+    s->readPos = w;
+    s->frac = 0;
+    s->fill = 0;
+    s->lastWrite = w;
+    s->generation = gen;
+    s->primed = 0;
+}
+
 void hb_ring_read(HBRing *ring, HBReader *s, float *left, float *right, uint32_t frames, uint32_t target) {
     struct HBRing *r = ring;
     const int64_t w = atomic_load_explicit(&r->writeHead, memory_order_acquire);
     const uint32_t gen = atomic_load_explicit(&r->generation, memory_order_acquire);
     const int64_t cap = r->capacity;
+    const uint32_t mask = r->capacity - 1;
+    const double rate = r->sampleRate ? r->sampleRate : 48000;
 
-    // Writer restarted, or we fell impossibly far behind / ahead: start over at the write head.
-    if (gen != s->generation || s->readPos > w || w - s->readPos > cap - (int64_t)frames - target) {
-        s->readPos = w;
-        s->generation = gen;
-        s->primed = 0;
+    // Writer restarted, or the writer's next block could overwrite what we're about to read: start over.
+    if (gen != s->generation || s->readPos > w || w - s->readPos > cap - (int64_t)s->maxStep - 8) {
+        reset_reader(s, w, gen);
+        s->maxStep = 0;
     }
+
+    // The writer delivers in blocks (its IO buffer). Remember the biggest recent jump so the
+    // cushion always covers it; forget it slowly (half-life ~15 s at 512-frame reads).
+    const int64_t step = w - s->lastWrite;
+    s->lastWrite = w;
+    s->maxStep *= 0.9995;
+    if (step > 0 && step <= cap / 4 && step > s->maxStep) s->maxStep = (double)step;
+
+    double want = s->maxStep + frames / 2.0 + 128;
+    if (want < target) want = target;
+    if (want > cap / 2) want = cap / 2;
+    const int64_t wantFrames = (int64_t)want;
 
     int64_t avail = w - s->readPos;
     if (!s->primed) {
-        // Wait until a full latency cushion has built up, so we never replay stale audio.
-        if (avail < (int64_t)target) { silence(left, right, 0, frames); return; }
+        // Wait until a full cushion has built up, then start exactly `want` frames behind.
+        if (avail < wantFrames) { silence(left, right, 0, frames); return; }
+        s->readPos = w - wantFrames;
+        s->frac = 0;
+        s->fill = (double)wantFrames;
         s->primed = 1;
+    } else if (avail > wantFrames * 4 + (int64_t)frames) {
+        // Way behind (e.g. after a stall): jump back to the target level.
+        s->readPos = w - wantFrames;
+        s->frac = 0;
+        s->fill = (double)wantFrames;
     }
 
-    // Clock drift: keep the cushion near `target`.
-    if (avail > (int64_t)target * 3) {
-        s->readPos = w - target;  // way behind (e.g. after a stall): jump
-    } else if (avail > (int64_t)target + 256) {
-        s->readPos += 1;          // slightly behind: skip one frame
-    } else if (avail < (int64_t)target - 256 && avail > (int64_t)frames) {
-        s->readPos -= 1;          // slightly ahead: repeat one frame
-    }
-    avail = w - s->readPos;
+    // Smoothed level → playback rate (frames consumed per output frame).
+    const double level = (double)(w - s->readPos) - s->frac;
+    double a = frames / (HB_FILL_SMOOTHING_SECONDS * rate);
+    if (a > 1) a = 1;
+    s->fill += (level - s->fill) * a;
+    double offset = (s->fill - want) / (HB_DRIFT_TIME_CONSTANT * rate);
+    if (offset > HB_MAX_RATE_OFFSET) offset = HB_MAX_RATE_OFFSET;
+    if (offset < -HB_MAX_RATE_OFFSET) offset = -HB_MAX_RATE_OFFSET;
+    const double ratio = 1.0 + offset;
 
-    const uint32_t n = avail >= (int64_t)frames ? frames : (uint32_t)(avail > 0 ? avail : 0);
-    const uint32_t mask = r->capacity - 1;
-    for (uint32_t i = 0; i < n; i++) {
-        const uint32_t idx = (uint32_t)((uint64_t)(s->readPos + i) & mask) * HB_RING_CHANNELS;
-        left[i] = r->data[idx];
-        right[i] = r->data[idx + 1];
+    // Interpolation reads up to two frames past the last position used.
+    const int64_t lastNeeded = s->readPos + (int64_t)(s->frac + (frames - 1) * ratio) + 2;
+    if (lastNeeded >= w) {
+        // Ran dry (writer stopped or stalled): play what's left as is, then silence, and
+        // rebuild a bigger cushion before playing again.
+        avail = w - s->readPos;
+        const uint32_t n = avail >= (int64_t)frames ? frames : (uint32_t)(avail > 0 ? avail : 0);
+        for (uint32_t i = 0; i < n; i++) {
+            const uint32_t idx = (uint32_t)((uint64_t)(s->readPos + i) & mask) * HB_RING_CHANNELS;
+            left[i] = r->data[idx];
+            right[i] = r->data[idx + 1];
+        }
+        silence(left, right, n, frames);
+        s->readPos += n;
+        s->frac = 0;
+        s->primed = 0;
+        s->maxStep += frames;
+        if (s->maxStep > cap / 4) s->maxStep = cap / 4;
+        return;
     }
-    silence(left, right, n, frames);
-    s->readPos += n;
-    if (n < frames) s->primed = 0;  // ran dry: rebuild the cushion before playing again
+
+    int64_t pos = s->readPos;
+    double frac = s->frac;
+    for (uint32_t i = 0; i < frames; i++) {
+        const uint32_t im1 = (uint32_t)((uint64_t)(pos - 1) & mask) * HB_RING_CHANNELS;
+        const uint32_t i0 = (uint32_t)((uint64_t)pos & mask) * HB_RING_CHANNELS;
+        const uint32_t i1 = (uint32_t)((uint64_t)(pos + 1) & mask) * HB_RING_CHANNELS;
+        const uint32_t i2 = (uint32_t)((uint64_t)(pos + 2) & mask) * HB_RING_CHANNELS;
+        const float t = (float)frac;
+        left[i] = hermite(r->data[im1], r->data[i0], r->data[i1], r->data[i2], t);
+        right[i] = hermite(r->data[im1 + 1], r->data[i0 + 1], r->data[i1 + 1], r->data[i2 + 1], t);
+        frac += ratio;
+        const double whole = floor(frac);
+        pos += (int64_t)whole;
+        frac -= whole;
+    }
+    s->readPos = pos;
+    s->frac = frac;
 }

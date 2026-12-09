@@ -30,12 +30,12 @@ public final class EQProcessor {
 
     public func update(enabled: Bool, gains: [Double]) {
         let flat = gains.allSatisfy { $0 == 0 }
-        // Automatic headroom: lower the level by the biggest boost so loud audio doesn't clip.
-        let preamp = Float(pow(10, -max(0, gains.max() ?? 0) / 20))
+        let filters = (0..<Self.bands).map { Biquad.band(index: $0, gainDB: $0 < gains.count ? gains[$0] : 0, sampleRate: sampleRate) }
+        // Automatic headroom: lower the level by the curve's real peak, so loud audio doesn't clip.
+        // (Neighbouring bands overlap, so the peak can be higher than the biggest single slider.)
+        let preamp = Float(pow(10, -max(0, Biquad.peakGainDB(of: filters, sampleRate: sampleRate)) / 20))
         lock.withLock {
-            for i in 0..<Self.bands {
-                pending[i] = Biquad.band(index: i, gainDB: i < gains.count ? gains[i] : 0, sampleRate: sampleRate)
-            }
+            for i in 0..<Self.bands { pending[i] = filters[i] }
             pendingPreamp = preamp
             pendingBypass = !enabled || flat
             pendingDirty = true

@@ -4,7 +4,7 @@ import Foundation
 /// Sidetone and microphone controls. The headset exposes these as standard USB Audio
 /// controls, which macOS surfaces as:
 /// - mic level / mute: input-scope volume and mute
-/// - sidetone: play-through-scope volume (element 1); see `setSidetone(level:)`
+/// - sidetone: play-through-scope volume (element 1) and mute (element 0); see `setSidetone(level:)`
 public final class HeadsetAudio {
     /// Called on the main queue when the headset appears/disappears or its mic mute changes.
     public var onChange: (() -> Void)?
@@ -57,18 +57,27 @@ public final class HeadsetAudio {
     public var micMuted: Bool? { uint(kAudioDevicePropertyMute, kAudioDevicePropertyScopeInput, 0).map { $0 != 0 } }
     public func setMicMuted(_ m: Bool) { setUInt(m ? 1 : 0, kAudioDevicePropertyMute, kAudioDevicePropertyScopeInput, 0) }
 
-    /// Sidetone level (play-through volume, element 1). On the HS80 this is the only reliable
-    /// sidetone control: level 0 is silent, any other level is audible.
-    /// The play-through "mute" control can't be trusted. It flips whenever it's written, and also
-    /// when the mic is muted or unmuted, while macOS keeps reporting its last value, so it's never used.
+    /// Sidetone level (play-through volume, element 1): level 0 is silent, any other level is
+    /// audible as long as the sidetone switch (below) is on. Muting and unmuting use the level only.
     public var sidetoneLevel: Double? { float(kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyScopePlayThrough, 1) }
     public func setSidetoneLevel(_ v: Double) { setFloat(v, kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyScopePlayThrough, 1) }
+
+    /// The HS80's sidetone switch is the play-through "mute" control (element 0), with its meaning
+    /// reversed: 1 lets sidetone through, 0 silences it. macOS only reports the value it last wrote,
+    /// and macOS writes its saved value back whenever coreaudiod restarts (e.g. after installing
+    /// the audio driver), which can leave sidetone silent at any level. Writing 1 turns it back on.
+    private var sidetoneSwitch: UInt32? { uint(kAudioDevicePropertyMute, kAudioDevicePropertyScopePlayThrough, 0) }
+    private func setSidetoneSwitch(_ on: Bool) { setUInt(on ? 1 : 0, kAudioDevicePropertyMute, kAudioDevicePropertyScopePlayThrough, 0) }
 
     /// Turns sidetone on at `level`, or off (`nil`). macOS skips writes that match its cached value,
     /// so when the level is already set it's nudged by one small step first. That makes sure the
     /// headset really receives it, without cutting the sound to silence in between.
-    public func setSidetone(level: Double?) {
+    /// `resetSwitch` (for an explicit "turn sidetone on") also re-sends the sidetone switch even
+    /// when macOS believes it's already on, in case the headset changed it on its own.
+    public func setSidetone(level: Double?, resetSwitch: Bool = false) {
         guard let level, level > 0 else { return setSidetoneLevel(0) }
+        if resetSwitch, sidetoneSwitch == 1 { setSidetoneSwitch(false) }
+        if sidetoneSwitch != 1 { setSidetoneSwitch(true) }
         if let current = sidetoneLevel, abs(current - level) < 0.02 {
             setSidetoneLevel(level > 0.5 ? level - 0.03 : level + 0.03)
         }

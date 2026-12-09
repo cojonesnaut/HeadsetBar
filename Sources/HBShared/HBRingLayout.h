@@ -32,11 +32,15 @@ static inline int hb_ring_valid(const struct HBRing *r, size_t mappedBytes) {
         && mappedBytes >= hb_ring_bytes(r->capacity);
 }
 
-/// Writer side (real-time safe): copy `frames` interleaved stereo frames, scaled by `gain`,
-/// to absolute position `sampleTime`, then publish the new write head.
-static inline void hb_ring_write(struct HBRing *r, int64_t sampleTime, const float *src, uint32_t frames, float gain) {
+/// Writer side (real-time safe): copy `frames` interleaved stereo frames to absolute position
+/// `sampleTime`, scaled by a gain that moves linearly from `gainFrom` to `gainTo` across the
+/// block, then publish the new write head.
+static inline void hb_ring_write(struct HBRing *r, int64_t sampleTime, const float *src, uint32_t frames,
+                                 float gainFrom, float gainTo) {
     const uint32_t mask = r->capacity - 1;
+    const float step = frames ? (gainTo - gainFrom) / (float)frames : 0;
     for (uint32_t i = 0; i < frames; i++) {
+        const float gain = gainFrom == gainTo ? gainTo : gainFrom + step * (float)(i + 1);
         const uint32_t idx = (uint32_t)((uint64_t)(sampleTime + i) & mask) * HB_RING_CHANNELS;
         r->data[idx] = src[i * 2] * gain;
         r->data[idx + 1] = src[i * 2 + 1] * gain;
