@@ -97,6 +97,9 @@ final class AppModel: ObservableObject {
     }
     @Published private(set) var eqStatus: EQStatus = .off
     @Published private(set) var driverBusy = false
+    /// The installed driver is older than the one in this app and wasn't updated (prompt cancelled).
+    @Published private(set) var driverUpdateAvailable = false
+    @Published private(set) var driverUpdating = false
     @Published var driverMessage: String?
     @Published private(set) var lightingConnected = false
     @Published private(set) var audioConnected = false
@@ -131,6 +134,12 @@ final class AppModel: ObservableObject {
     private let startTime = Date()
     private var observers: [NSObjectProtocol] = []
     private static let settingsKey = "settings"
+    /// App version whose automatic driver update the user cancelled (so it isn't asked again).
+    private static let declinedDriverUpdateKey = "declinedDriverUpdate"
+    private static var appVersion: String {
+        let info = Bundle.main.infoDictionary
+        return "\(info?["CFBundleShortVersionString"] ?? "?") (\(info?["CFBundleVersion"] ?? "?"))"
+    }
 
     init() {
         let saved = UserDefaults.standard.data(forKey: Self.settingsKey)
@@ -194,6 +203,8 @@ final class AppModel: ObservableObject {
         micMuted = audio.micMuted ?? false
         checkICUE()
         reapplyAll()
+        // After an app update the old driver and helper are still installed: replace them.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.updateDriverIfNeeded(automatic: true) }
     }
 
     // MARK: Actions
@@ -344,6 +355,37 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Reinstalls the bundled driver and helper when the installed ones are from another version.
+    /// Automatic (at launch) it asks once per app version; cancelling leaves an "Update Driver…" button.
+    func updateDriverIfNeeded(automatic: Bool) {
+        guard !driverBusy, eqBridge.driverOutdated else {
+            driverUpdateAvailable = false
+            return
+        }
+        if automatic, UserDefaults.standard.string(forKey: Self.declinedDriverUpdateKey) == Self.appVersion {
+            driverUpdateAvailable = true
+            return
+        }
+        driverBusy = true
+        driverUpdating = true
+        driverMessage = nil
+        let prompt = "HeadsetBar was updated and needs to update its audio driver."
+        eqBridge.install(prompt: prompt) { [weak self] result in
+            guard let self else { return }
+            driverUpdating = false
+            switch result {
+            case .success:
+                UserDefaults.standard.removeObject(forKey: Self.declinedDriverUpdateKey)
+                driverUpdateAvailable = false
+                driverFinished(result, success: "Audio driver updated.")
+            case .failure:
+                UserDefaults.standard.set(Self.appVersion, forKey: Self.declinedDriverUpdateKey)
+                driverUpdateAvailable = true
+                driverFinished(result, success: nil)
+            }
+        }
+    }
+
     func uninstallDriver() {
         // Put sound back on the headset before the EQ device disappears.
         eqBridge.routeDirect(headset: HeadsetAudio.findHeadset())
@@ -361,6 +403,7 @@ final class AppModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
             guard let self else { return }
             driverBusy = false
+            driverUpdateAvailable = eqBridge.driverOutdated
             refreshFromDevice()
             applyAudio()  // coreaudiod restarted and restored its own saved headset settings
             lastRouting = nil

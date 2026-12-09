@@ -42,7 +42,7 @@ Uses about 50 MB of memory and well under 1% CPU. The installed app, audio drive
 
 ## Install
 
-1. Download `HeadsetBar-1.0.1.dmg` from [Releases](../../releases), open it and drag **HeadsetBar.app** onto **Applications**.
+1. Download `HeadsetBar-1.0.2.dmg` from [Releases](../../releases), open it and drag **HeadsetBar.app** onto **Applications**.
 
    <img src="docs/screenshots/dmg.png" width="480" alt="HeadsetBar DMG window with an arrow from the app to Applications">
 
@@ -57,7 +57,7 @@ Uses about 50 MB of memory and well under 1% CPU. The installed app, audio drive
 
 To remove the driver, use **Uninstall Audio Driver…** in the EQ tab's preset menu.
 
-**Updating from 1.0.0:** after replacing the app, use **Uninstall Audio Driver…** and then **Install Driver…** once, so the fixed driver and helper are installed too.
+**Updating:** after replacing the app, HeadsetBar notices that the installed audio driver is from the previous version and asks for your administrator password to update it. If you cancel, use **Update Driver…** in the EQ tab later.
 
 Saved presets can be renamed, edited and deleted in **Manage Presets…**:
 

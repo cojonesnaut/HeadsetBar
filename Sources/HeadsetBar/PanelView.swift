@@ -342,6 +342,21 @@ struct PanelView: View {
             default:
                 EmptyView()
             }
+            if model.driverUpdateAvailable || model.driverUpdating {
+                HStack {
+                    statusLabel(model.driverUpdating ? "Updating the audio driver…" : "An updated audio driver is ready.",
+                                warning: !model.driverUpdating)
+                    Spacer(minLength: 4)
+                    if model.driverUpdating {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button("Update Driver…") { model.updateDriverIfNeeded(automatic: false) }
+                            .controlSize(.small)
+                            .disabled(model.driverBusy)
+                    }
+                }
+            }
+            if let message = model.driverMessage { Hint(message) }
             Divider()
             HStack {
                 Text("Preset")

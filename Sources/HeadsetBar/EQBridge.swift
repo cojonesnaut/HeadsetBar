@@ -99,6 +99,21 @@ final class EQBridge {
 
     var driverInstalled: Bool { virtualDeviceID != nil }
 
+    /// The installed driver or helper isn't the one bundled with this app: an app update left the
+    /// previous version behind. False when nothing is installed.
+    var driverOutdated: Bool {
+        guard let bundled = Bundle.main.resourceURL?.appendingPathComponent("Driver").path else { return false }
+        let fm = FileManager.default
+        let installedDriver = "/Library/Audio/Plug-Ins/HAL/HeadsetBarAudio.driver"
+        guard fm.fileExists(atPath: installedDriver) else { return false }
+        let pairs = [
+            ("\(bundled)/HeadsetBarAudio.driver/Contents/MacOS/HeadsetBarAudio", "\(installedDriver)/Contents/MacOS/HeadsetBarAudio"),
+            ("\(bundled)/HeadsetBarAudio.driver/Contents/Info.plist", "\(installedDriver)/Contents/Info.plist"),
+            ("\(bundled)/HeadsetBarAudioHelper", "/Library/Application Support/HeadsetBar/HeadsetBarAudioHelper"),
+        ]
+        return pairs.contains { new, old in fm.fileExists(atPath: new) && !fm.contentsEqual(atPath: new, andPath: old) }
+    }
+
     var defaultOutput: AudioObjectID {
         get {
             var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
@@ -147,12 +162,13 @@ final class EQBridge {
     // MARK: Install
 
     /// Runs the bundled installer with an administrator prompt. Completion runs on main.
-    func install(completion: @escaping (Result<Void, Error>) -> Void) {
-        runPrivileged(script: "install.sh", arguments: [NSUserName()], completion: completion)
+    /// `prompt` is shown in the administrator password dialog.
+    func install(prompt: String? = nil, completion: @escaping (Result<Void, Error>) -> Void) {
+        runPrivileged(script: "install.sh", arguments: [NSUserName()], prompt: prompt, completion: completion)
     }
 
     func uninstall(completion: @escaping (Result<Void, Error>) -> Void) {
-        runPrivileged(script: "uninstall.sh", arguments: [], completion: completion)
+        runPrivileged(script: "uninstall.sh", arguments: [], prompt: nil, completion: completion)
     }
 
     struct ScriptError: LocalizedError {
@@ -160,17 +176,22 @@ final class EQBridge {
         var errorDescription: String? { message }
     }
 
-    private func runPrivileged(script: String, arguments: [String], completion: @escaping (Result<Void, Error>) -> Void) {
+    private func runPrivileged(script: String, arguments: [String], prompt: String?,
+                               completion: @escaping (Result<Void, Error>) -> Void) {
         guard let path = Bundle.main.resourceURL?.appendingPathComponent("Driver/\(script)").path,
               FileManager.default.fileExists(atPath: path) else {
             return completion(.failure(ScriptError(message: "The driver files are missing from the app.")))
         }
         func shellQuote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        func appleScriptString(_ s: String) -> String {
+            "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+        }
         let command = (["/bin/zsh", path] + arguments).map(shellQuote).joined(separator: " ")
-        let escaped = command.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        var source = "do shell script \(appleScriptString(command)) with administrator privileges"
+        if let prompt { source += " with prompt \(appleScriptString(prompt))" }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", "do shell script \"\(escaped)\" with administrator privileges"]
+        process.arguments = ["-e", source]
         let errPipe = Pipe()
         process.standardError = errPipe
         process.standardOutput = Pipe()
