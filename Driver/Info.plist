@@ -8,8 +8,8 @@
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>HeadsetBarAudio</string>
     <key>CFBundlePackageType</key><string>BNDL</string>
-    <key>CFBundleShortVersionString</key><string>0.1</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>0.2</string>
+    <key>CFBundleVersion</key><string>2</string>
     <key>CFPlugInFactories</key>
     <dict>
         <key>8E0B3B6A-3F0B-4C44-9C2C-4E2D8A1F0A88</key><string>HeadsetBarAudio_Create</string>
