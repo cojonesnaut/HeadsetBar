@@ -12,7 +12,9 @@ final class EQBridge {
 
     private var connection: xpc_connection_t?
     private var meter: OpaquePointer?
-    private var meterRequested = false
+    /// The meter is asked for at most every 2 s: an older helper (driver update cancelled) or a
+    /// missing driver never provides one, and asking on every lighting frame would be wasted work.
+    private var nextMeterRequest = Date.distantPast
     private var lastSequence: UInt64 = 0
     private var lastAdvance = Date.distantPast
     private var smoothed: Double = 0
@@ -44,13 +46,14 @@ final class EQBridge {
     }
 
     private func requestMeter() {
-        guard !meterRequested, driverInstalled else { return }
-        meterRequested = true
+        let now = Date()
+        guard now >= nextMeterRequest else { return }
+        nextMeterRequest = now.addingTimeInterval(2)
+        guard driverInstalled else { return }
         let msg = xpc_dictionary_create(nil, nil, 0)
         xpc_dictionary_set_string(msg, "op", "meter")
         xpc_connection_send_message_with_reply(helperConnection(), msg, .main) { [weak self] reply in
             guard let self else { return }
-            meterRequested = false
             guard xpc_get_type(reply) == XPC_TYPE_DICTIONARY,
                   let shm = xpc_dictionary_get_value(reply, "meter"), xpc_get_type(shm) == XPC_TYPE_SHMEM else { return }
             var addr: UnsafeMutableRawPointer?
@@ -77,7 +80,10 @@ final class EQBridge {
         xpc_connection_set_event_handler(c) { [weak self] event in
             if event === XPC_ERROR_CONNECTION_INVALID { self?.connection = nil }
             // Helper restarted: its meter is new, so map it again on next use.
-            if event === XPC_ERROR_CONNECTION_INTERRUPTED || event === XPC_ERROR_CONNECTION_INVALID { self?.meter = nil }
+            if event === XPC_ERROR_CONNECTION_INTERRUPTED || event === XPC_ERROR_CONNECTION_INVALID {
+                self?.meter = nil
+                self?.nextMeterRequest = .distantPast
+            }
         }
         xpc_connection_activate(c)
         connection = c

@@ -264,6 +264,14 @@ enum Peer { case driver, app }
 
 let coreaudiodUID: uid_t? = getpwnam("_coreaudiod").map { $0.pointee.pw_uid }
 
+/// Refusals are logged, but only the first few: a program that keeps asking mustn't fill the log (and the disk).
+var refusalsLogged = 0
+func logRefusal(_ message: String) {
+    guard refusalsLogged < 10 else { return }
+    refusalsLogged += 1
+    log.error("\(message, privacy: .public)\(refusalsLogged == 10 ? " (further refusals not logged)" : "", privacy: .public)")
+}
+
 func handle(_ message: xpc_object_t, from peer: xpc_connection_t, role: Peer) {
     guard xpc_get_type(message) == XPC_TYPE_DICTIONARY, let opPtr = xpc_dictionary_get_string(message, "op") else { return }
     let reply = xpc_dictionary_create_reply(message)
@@ -289,7 +297,7 @@ func handle(_ message: xpc_object_t, from peer: xpc_connection_t, role: Peer) {
             xpc_dictionary_set_int64(reply, "writeHead", hb_ring_write_head(ringPtr))
         }
     case (let op, _):
-        log.error("refused \(op, privacy: .public) from pid \(xpc_connection_get_pid(peer))")
+        logRefusal("refused \(op) from pid \(xpc_connection_get_pid(peer))")
     }
     if let reply { xpc_connection_send_message(peer, reply) }
 }
@@ -310,7 +318,7 @@ xpc_connection_set_event_handler(listener) { peer in
     } else if euid == getuid() {
         role = .app
     } else {
-        log.error("refused connection from pid \(xpc_connection_get_pid(conn)) (uid \(euid))")
+        logRefusal("refused connection from pid \(xpc_connection_get_pid(conn)) (uid \(euid))")
         xpc_connection_cancel(conn)
         return
     }
