@@ -42,7 +42,7 @@ Uses about 50 MB of memory and well under 1% CPU. The installed app, audio drive
 
 ## Install
 
-1. Download `HeadsetBar-1.0.3.dmg` from [Releases](../../releases), open it and drag **HeadsetBar.app** onto **Applications**.
+1. Download `HeadsetBar-1.0.4.dmg` from [Releases](../../releases), open it and drag **HeadsetBar.app** onto **Applications**.
 
    <img src="docs/screenshots/dmg.png" width="480" alt="HeadsetBar DMG window with an arrow from the app to Applications">
 
