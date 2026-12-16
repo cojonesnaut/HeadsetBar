@@ -128,7 +128,8 @@ final class AppModel: ObservableObject {
     private let audio = HeadsetAudio()
     private let eqBridge = EQBridge()
     /// Inputs the output routing last acted on; routing only changes when these change,
-    /// so picking an output yourself in Sound settings isn't overridden.
+    /// so picking another output yourself in Sound settings isn't overridden (picking the HS80
+    /// itself is: see defaultOutputChanged()).
     private var lastRouting: (enabled: Bool, headset: AudioObjectID?, driver: Bool)?
     private var animationTimer: Timer?
     private let startTime = Date()
@@ -172,6 +173,7 @@ final class AppModel: ObservableObject {
             if audioConnected && (!wasConnected || audio.deviceID != appliedAudioDevice) { applyAudio() }
             routeEQ()  // headset or driver came or went
         }
+        eqBridge.observeDefaultOutput { [weak self] in self?.defaultOutputChanged() }
 
         let ws = NSWorkspace.shared.notificationCenter
         observers.append(ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -343,6 +345,18 @@ final class AppModel: ObservableObject {
             : eqBridge.isRoutedThroughEQ ? .active : .notRouted
     }
 
+    /// The system output changed. Picking the HS80 itself while EQ is on would play without the
+    /// EQ, so sound goes back through the EQ device (which plays on the HS80 anyway). Any other
+    /// output, such as speakers or AirPods, is left as chosen.
+    private func defaultOutputChanged() {
+        if !driverBusy, needsEQOutput, let headset = HeadsetAudio.findHeadset(),
+           eqBridge.defaultOutput == headset, eqBridge.driverInstalled {
+            eqBridge.send(settings.eq)
+            eqBridge.routeThroughEQ(headset: headset)
+        }
+        routeEQ()  // refresh the status shown in the panel
+    }
+
     // MARK: Driver
 
     func useEQOutput() { routeEQ(force: true) }
@@ -387,9 +401,10 @@ final class AppModel: ObservableObject {
     }
 
     func uninstallDriver() {
+        // Busy first, so moving sound onto the headset isn't undone by defaultOutputChanged().
+        driverBusy = true
         // Put sound back on the headset before the EQ device disappears.
         eqBridge.routeDirect(headset: HeadsetAudio.findHeadset())
-        driverBusy = true
         driverMessage = nil
         eqBridge.uninstall { [weak self] result in
             self?.driverFinished(result, success: "Audio driver removed.")

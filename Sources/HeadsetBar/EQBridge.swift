@@ -134,6 +134,13 @@ final class EQBridge {
 
     var isRoutedThroughEQ: Bool { virtualDeviceID.map { defaultOutput == $0 } ?? false }
 
+    /// Calls `handler` on main whenever the system output changes (by any app or Sound settings).
+    func observeDefaultOutput(_ handler: @escaping () -> Void) {
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+                                              mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, .main) { _, _ in handler() }
+    }
+
     /// Sends system audio through the EQ device, keeping the same loudness: the headset goes
     /// to full hardware volume and the EQ device takes over the volume the headset had.
     func routeThroughEQ(headset: AudioObjectID) {

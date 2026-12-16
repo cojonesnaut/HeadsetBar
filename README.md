@@ -53,7 +53,7 @@ Uses about 50 MB of memory and well under 1% CPU. The installed app, audio drive
    ```
 
    Or allow it under **System Settings → Privacy & Security** after the first launch attempt.
-3. For the EQ, open the **EQ** tab and click **Install Driver…** (asks for your administrator password). Select **HS80 EQ (HeadsetBar)** as the output, or let HeadsetBar switch to it.
+3. For the EQ, open the **EQ** tab and click **Install Driver…** (asks for your administrator password). Select **HS80 EQ (HeadsetBar)** as the output, or let HeadsetBar switch to it. While the EQ is on, picking the HS80 itself as the output switches back to the EQ output; picking any other output (speakers, AirPods…) is left alone.
 
 To remove the driver, use **Uninstall Audio Driver…** in the EQ tab's preset menu.
 
