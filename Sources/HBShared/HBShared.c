@@ -29,21 +29,46 @@ HBRing *hb_ring_from_mapping(void *addr, size_t bytes) {
     return hb_ring_valid((const struct HBRing *)addr, bytes) ? (HBRing *)addr : NULL;
 }
 
-float hb_ring_level(const HBRing *ring, uint32_t frames) {
-    const struct HBRing *r = ring;
-    const int64_t w = atomic_load_explicit(&((struct HBRing *)r)->writeHead, memory_order_acquire);
-    if (frames > r->capacity / 2) frames = r->capacity / 2;
-    if (w < (int64_t)frames) return 0;
-    const uint32_t mask = r->capacity - 1;
+#define HB_METER_MAGIC 0x48424D31u  // 'HBM1'
+
+struct HBMeter {
+    uint32_t magic;
+    uint32_t reserved;
+    _Atomic uint64_t sequence;
+    _Atomic float level;
+};
+
+HBMeter *hb_meter_create(size_t *outBytes) {
+    const size_t bytes = 16384;
+    void *mem = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
+    if (mem == MAP_FAILED) return NULL;
+    memset(mem, 0, bytes);
+    struct HBMeter *m = mem;
+    m->magic = HB_METER_MAGIC;
+    *outBytes = bytes;
+    return m;
+}
+
+HBMeter *hb_meter_from_mapping(void *addr, size_t bytes) {
+    const struct HBMeter *m = addr;
+    return m && bytes >= sizeof(struct HBMeter) && m->magic == HB_METER_MAGIC ? (HBMeter *)addr : NULL;
+}
+
+void hb_meter_update(HBMeter *m, const float *left, const float *right, uint32_t frames) {
     double sl = 0, sr = 0;
-    for (int64_t p = w - frames; p < w; p++) {
-        const uint32_t idx = (uint32_t)((uint64_t)p & mask) * HB_RING_CHANNELS;
-        const float a = r->data[idx], b = r->data[idx + 1];
-        sl += (double)a * a;
-        sr += (double)b * b;
+    for (uint32_t i = 0; i < frames; i++) {
+        sl += (double)left[i] * left[i];
+        sr += (double)right[i] * right[i];
     }
-    const double rms = sqrt((sl > sr ? sl : sr) / frames);
-    return rms > 1 ? 1.0f : (float)rms;
+    const double rms = frames ? sqrt((sl > sr ? sl : sr) / frames) : 0;
+    atomic_store_explicit(&m->level, rms > 1 ? 1.0f : (float)rms, memory_order_relaxed);
+    atomic_fetch_add_explicit(&m->sequence, 1, memory_order_release);
+}
+
+float hb_meter_level(const HBMeter *meter, uint64_t *outSequence) {
+    struct HBMeter *m = (struct HBMeter *)meter;
+    *outSequence = atomic_load_explicit(&m->sequence, memory_order_acquire);
+    return atomic_load_explicit(&m->level, memory_order_relaxed);
 }
 
 static void silence(float *l, float *r, uint32_t from, uint32_t to) {

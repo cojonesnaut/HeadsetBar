@@ -37,7 +37,20 @@ int64_t hb_ring_write_head(const HBRing *_Nonnull ring);
 /// Validates a mapped ring (e.g. from xpc_shmem_map); returns it, or NULL if it isn't one.
 HBRing *_Nullable hb_ring_from_mapping(void *_Nullable addr, size_t bytes);
 
-/// RMS level (0...1, louder channel) of the newest `frames` frames before the write head.
-float hb_ring_level(const HBRing *_Nonnull ring, uint32_t frames);
+/// Loudness meter the helper publishes for the HeadsetBar app (Audio Reactive lighting), so the
+/// app never needs the audio itself. Only the helper writes it.
+typedef struct HBMeter HBMeter;
+
+/// Allocates a zeroed, page-aligned meter that can be shared with xpc_shmem_create.
+HBMeter *_Nullable hb_meter_create(size_t *_Nonnull outBytes);
+
+/// Validates a mapped meter (e.g. from xpc_shmem_map); returns it, or NULL if it isn't one.
+HBMeter *_Nullable hb_meter_from_mapping(void *_Nullable addr, size_t bytes);
+
+/// Real-time safe: publishes the RMS level (louder channel) of one block of audio.
+void hb_meter_update(HBMeter *_Nonnull meter, const float *_Nonnull left, const float *_Nonnull right, uint32_t frames);
+
+/// Latest level (0...1); `outSequence` counts updates, so a reader can tell when the helper stopped playing.
+float hb_meter_level(const HBMeter *_Nonnull meter, uint64_t *_Nonnull outSequence);
 
 #endif

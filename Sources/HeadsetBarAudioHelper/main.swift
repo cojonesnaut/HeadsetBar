@@ -2,7 +2,8 @@
 //
 // - Vends the Mach service "local.headsetbar.audio" (via its LaunchDaemon plist).
 // - Gives the driver a shared-memory ring; the driver writes everything apps play to the
-//   "HS80 EQ (HeadsetBar)" device into it.
+//   "HS80 EQ (HeadsetBar)" device into it. Only the driver (Apple's Core Audio driver service,
+//   running as _coreaudiod) can get the ring; the HeadsetBar app gets just a loudness meter.
 // - Reads the ring, applies the EQ, and plays the result on the real HS80 (output only:
 //   no audio is ever captured or recorded).
 // - Receives EQ settings from the HeadsetBar app and remembers them across restarts.
@@ -21,7 +22,7 @@ let targetLatency: UInt32 = 1024  // ~21 ms cushion between driver and headset
 
 // MARK: - Settings persisted for the next start
 
-struct HelperSettings: Codable {
+struct HelperSettings: Codable, Equatable {
     var enabled = false
     var gains = Array(repeating: 0.0, count: EQSettings.frequencies.count)
 }
@@ -44,6 +45,7 @@ func saveSettings(_ s: HelperSettings) {
 
 final class Player {
     let ring: OpaquePointer
+    let meter: OpaquePointer
     let eq = EQProcessor(sampleRate: sampleRate)
     private let reader = UnsafeMutablePointer<HBReader>.allocate(capacity: 1)
     private var unit: AudioUnit?
@@ -52,8 +54,9 @@ final class Player {
     private var stopWork: DispatchWorkItem?
     private lazy var aliveListener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.reconcile() }
 
-    init(ring: OpaquePointer) {
+    init(ring: OpaquePointer, meter: OpaquePointer) {
         self.ring = ring
+        self.meter = meter
         reader.initialize(to: HBReader())
         var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices,
                                               mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
@@ -188,6 +191,7 @@ final class Player {
               let l = abl[0].mData?.assumingMemoryBound(to: Float.self),
               let r = abl[1].mData?.assumingMemoryBound(to: Float.self) else { return noErr }
         hb_ring_read(ring, reader, l, r, frames, targetLatency)
+        hb_meter_update(meter, l, r, frames)
         eq.process(left: l, right: r, frames: Int(frames))
         return noErr
     }
@@ -206,33 +210,86 @@ guard let ringPtr = hb_ring_create(ringFrames, UInt32(sampleRate), &ringBytes) e
     exit(1)
 }
 let shmem = xpc_shmem_create(UnsafeMutableRawPointer(ringPtr), ringBytes)
-let player = Player(ring: ringPtr)
-var settings = loadSettings()
-player.eq.update(enabled: settings.enabled, gains: settings.gains)
+var meterBytes = 0
+guard let meterPtr = hb_meter_create(&meterBytes) else {
+    log.fault("couldn't allocate the level meter")
+    exit(1)
+}
+let meterShmem = xpc_shmem_create(UnsafeMutableRawPointer(meterPtr), meterBytes)
+let player = Player(ring: ringPtr, meter: meterPtr)
+/// The EQ settings, and saving them for the next start. Dragging an EQ slider sends many
+/// updates a second, so the file is written once, a second after the last change, and only
+/// if something changed.
+final class SettingsStore {
+    private(set) var current = loadSettings()
+    private lazy var saved = current
+    private var pendingSave: DispatchWorkItem?
 
-func handle(_ message: xpc_object_t, from peer: xpc_connection_t) {
+    func update(_ new: HelperSettings) {
+        current = new
+        pendingSave?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.flush() }
+        pendingSave = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
+    }
+
+    func flush() {
+        pendingSave?.cancel()
+        pendingSave = nil
+        guard current != saved else { return }
+        saveSettings(current)
+        saved = current
+    }
+}
+
+let store = SettingsStore()
+player.eq.update(enabled: store.current.enabled, gains: store.current.gains)
+
+// launchd stops the helper with SIGTERM (driver update, uninstall, logout): save a pending change first.
+signal(SIGTERM, SIG_IGN)
+let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+termSource.setEventHandler { [store] in
+    store.flush()
+    exit(0)
+}
+termSource.resume()
+
+// MARK: - Who may talk to the helper
+
+/// The driver: loaded by coreaudiod into Apple's Core Audio driver service, which runs as
+/// _coreaudiod. Only it gets the audio ring and may report I/O start/stop.
+/// The app: runs as the same user as this helper. It may change the EQ and read the meter.
+/// Anyone else is disconnected.
+enum Peer { case driver, app }
+
+let coreaudiodUID: uid_t? = getpwnam("_coreaudiod").map { $0.pointee.pw_uid }
+
+func handle(_ message: xpc_object_t, from peer: xpc_connection_t, role: Peer) {
     guard xpc_get_type(message) == XPC_TYPE_DICTIONARY, let opPtr = xpc_dictionary_get_string(message, "op") else { return }
     let reply = xpc_dictionary_create_reply(message)
-    switch String(cString: opPtr) {
-    case "hello":  // driver asks for the ring
+    switch (String(cString: opPtr), role) {
+    case ("hello", .driver):  // driver asks for the ring
         if let reply { xpc_dictionary_set_value(reply, "ring", shmem) }
-    case "io":
+    case ("io", .driver):
         player.setDriverRunning(xpc_dictionary_get_bool(message, "running"))
-    case "eq":  // from the HeadsetBar app, which runs as the same user as this helper
-        guard xpc_connection_get_euid(peer) == getuid(), let gainsObj = xpc_dictionary_get_value(message, "gains"),
+    case ("meter", .app):  // loudness for Audio Reactive lighting
+        if let reply { xpc_dictionary_set_value(reply, "meter", meterShmem) }
+    case ("eq", .app):
+        guard let gainsObj = xpc_dictionary_get_value(message, "gains"),
               xpc_get_type(gainsObj) == XPC_TYPE_ARRAY, xpc_array_get_count(gainsObj) == EQSettings.frequencies.count else { break }
-        settings.enabled = xpc_dictionary_get_bool(message, "enabled")
-        settings.gains = (0..<xpc_array_get_count(gainsObj)).map { min(max(xpc_array_get_double(gainsObj, $0), -24), 24) }
-        player.eq.update(enabled: settings.enabled, gains: settings.gains)
-        saveSettings(settings)
+        var new = HelperSettings()
+        new.enabled = xpc_dictionary_get_bool(message, "enabled")
+        new.gains = (0..<xpc_array_get_count(gainsObj)).map { min(max(xpc_array_get_double(gainsObj, $0), -24), 24) }
+        player.eq.update(enabled: new.enabled, gains: new.gains)
+        store.update(new)
         if let reply { xpc_dictionary_set_bool(reply, "ok", true) }
-    case "status":
+    case ("status", _):
         if let reply {
             xpc_dictionary_set_bool(reply, "ok", true)
             xpc_dictionary_set_int64(reply, "writeHead", hb_ring_write_head(ringPtr))
         }
-    default:
-        break
+    case (let op, _):
+        log.error("refused \(op, privacy: .public) from pid \(xpc_connection_get_pid(peer))")
     }
     if let reply { xpc_connection_send_message(peer, reply) }
 }
@@ -241,8 +298,24 @@ let listener = xpc_connection_create_mach_service(HB_SERVICE_NAME_STRING, .main,
 xpc_connection_set_event_handler(listener) { peer in
     guard xpc_get_type(peer) == XPC_TYPE_CONNECTION else { return }
     let conn = peer as xpc_connection_t
+    let euid = xpc_connection_get_euid(conn)
+    let role: Peer
+    if let coreaudiodUID, euid == coreaudiodUID {
+        // Also require Apple's signature, so only Apple's own Core Audio process qualifies.
+        guard xpc_connection_set_peer_code_signing_requirement(conn, "anchor apple") == 0 else {
+            xpc_connection_cancel(conn)
+            return
+        }
+        role = .driver
+    } else if euid == getuid() {
+        role = .app
+    } else {
+        log.error("refused connection from pid \(xpc_connection_get_pid(conn)) (uid \(euid))")
+        xpc_connection_cancel(conn)
+        return
+    }
     xpc_connection_set_event_handler(conn) { message in
-        if xpc_get_type(message) == XPC_TYPE_DICTIONARY { handle(message, from: conn) }
+        if xpc_get_type(message) == XPC_TYPE_DICTIONARY { handle(message, from: conn, role: role) }
     }
     xpc_connection_activate(conn)
 }

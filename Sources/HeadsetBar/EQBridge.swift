@@ -11,9 +11,9 @@ final class EQBridge {
     static let virtualDeviceUID = "local.headsetbar.eq.device"
 
     private var connection: xpc_connection_t?
-    private var ring: OpaquePointer?
-    private var ringRequested = false
-    private var lastWriteHead: Int64 = 0
+    private var meter: OpaquePointer?
+    private var meterRequested = false
+    private var lastSequence: UInt64 = 0
     private var lastAdvance = Date.distantPast
     private var smoothed: Double = 0
     private var peak: Double = 0.05
@@ -22,38 +22,40 @@ final class EQBridge {
 
     /// Loudness of what's currently playing through the EQ device, 0...1, smoothed and
     /// auto-scaled so quiet and loud material both move the lights. 0 when nothing plays.
-    /// Reads the helper's shared audio buffer directly (read-only), so it costs no IPC per frame.
+    /// Reads the helper's shared level meter (just a number, never the audio itself), so it
+    /// costs no IPC per frame.
     func audioLevel() -> Double {
-        guard let ring else {
-            requestRing()
+        guard let meter else {
+            requestMeter()
             return 0
         }
-        let head = hb_ring_write_head(ring)
-        if head != lastWriteHead {
-            lastWriteHead = head
+        var sequence: UInt64 = 0
+        let level = Double(hb_meter_level(meter, &sequence))
+        if sequence != lastSequence {
+            lastSequence = sequence
             lastAdvance = Date()
         }
-        // Nothing new for a moment: playback stopped.
-        let raw = Date().timeIntervalSince(lastAdvance) < 0.15 ? Double(hb_ring_level(ring, 1024)) : 0
+        // No new level for a moment: the helper stopped playing.
+        let raw = Date().timeIntervalSince(lastAdvance) < 0.15 ? level : 0
         peak = max(raw, peak * 0.997, 0.02)                     // slowly forget the loudest moment
         let target = min(raw / peak, 1)
         smoothed += (target - smoothed) * (target > smoothed ? 0.6 : 0.12)  // fast attack, gentle release
         return smoothed
     }
 
-    private func requestRing() {
-        guard !ringRequested, driverInstalled else { return }
-        ringRequested = true
+    private func requestMeter() {
+        guard !meterRequested, driverInstalled else { return }
+        meterRequested = true
         let msg = xpc_dictionary_create(nil, nil, 0)
-        xpc_dictionary_set_string(msg, "op", "hello")
+        xpc_dictionary_set_string(msg, "op", "meter")
         xpc_connection_send_message_with_reply(helperConnection(), msg, .main) { [weak self] reply in
             guard let self else { return }
-            ringRequested = false
+            meterRequested = false
             guard xpc_get_type(reply) == XPC_TYPE_DICTIONARY,
-                  let shm = xpc_dictionary_get_value(reply, "ring"), xpc_get_type(shm) == XPC_TYPE_SHMEM else { return }
+                  let shm = xpc_dictionary_get_value(reply, "meter"), xpc_get_type(shm) == XPC_TYPE_SHMEM else { return }
             var addr: UnsafeMutableRawPointer?
             let size = xpc_shmem_map(shm, &addr)
-            ring = hb_ring_from_mapping(addr, size)
+            meter = hb_meter_from_mapping(addr, size)
         }
     }
 
@@ -74,8 +76,8 @@ final class EQBridge {
         let c = xpc_connection_create_mach_service(HB_SERVICE_NAME_STRING, .main, 0)
         xpc_connection_set_event_handler(c) { [weak self] event in
             if event === XPC_ERROR_CONNECTION_INVALID { self?.connection = nil }
-            // Helper restarted: its buffer is new, so map it again on next use.
-            if event === XPC_ERROR_CONNECTION_INTERRUPTED || event === XPC_ERROR_CONNECTION_INVALID { self?.ring = nil }
+            // Helper restarted: its meter is new, so map it again on next use.
+            if event === XPC_ERROR_CONNECTION_INTERRUPTED || event === XPC_ERROR_CONNECTION_INVALID { self?.meter = nil }
         }
         xpc_connection_activate(c)
         connection = c
