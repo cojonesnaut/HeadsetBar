@@ -21,6 +21,8 @@ struct Settings: Codable, Equatable {
     var sidetoneFollowsMute = true
     /// Logo goes dark while the display sleeps, the Mac sleeps or the screen is locked.
     var lightsOffWhenIdle = true
+    /// Right ⌘M toggles the mic mute from any app (needs Accessibility access).
+    var muteShortcut = true
 
     enum ReminderStyle: String, Codable, CaseIterable, Identifiable {
         case flash, beep, both
@@ -59,6 +61,7 @@ struct Settings: Codable, Equatable {
         muteReminderStyle = (try? c.decodeIfPresent(ReminderStyle.self, forKey: .muteReminderStyle)) ?? d.muteReminderStyle
         sidetoneFollowsMute = try c.decodeIfPresent(Bool.self, forKey: .sidetoneFollowsMute) ?? d.sidetoneFollowsMute
         lightsOffWhenIdle = try c.decodeIfPresent(Bool.self, forKey: .lightsOffWhenIdle) ?? d.lightsOffWhenIdle
+        muteShortcut = try c.decodeIfPresent(Bool.self, forKey: .muteShortcut) ?? d.muteShortcut
     }
 }
 
@@ -90,6 +93,7 @@ final class AppModel: ObservableObject {
                 updateMuteReminder()
             }
             if settings.eq != oldValue.eq { applyEQ() }
+            if settings.muteShortcut != oldValue.muteShortcut { muteShortcut.setEnabled(settings.muteShortcut) }
         }
     }
     enum EQStatus: Equatable {
@@ -123,10 +127,13 @@ final class AppModel: ObservableObject {
     private static let flashDuration = 0.9  // three quick blinks
     @Published private(set) var iCUERunning = false
     @Published private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
+    /// HeadsetBar has Accessibility access, which the mute shortcut needs.
+    @Published private(set) var muteShortcutAllowed = false
 
     private let hid = HeadsetHID()
     private let audio = HeadsetAudio()
     private let eqBridge = EQBridge()
+    private let muteShortcut = MuteShortcut()
     /// Inputs the output routing last acted on; routing only changes when these change,
     /// so picking another output yourself in Sound settings isn't overridden (picking the HS80
     /// itself is: see defaultOutputChanged()).
@@ -158,6 +165,17 @@ final class AppModel: ObservableObject {
             guard let self else { return }
             setMicMuted(!micMuted)
         }
+        // Right ⌘M: same as the headset's button. Without a headset the keystroke goes
+        // through to the front app (⌘M = minimize) instead.
+        muteShortcut.onPress = { [weak self] in
+            guard let self, audio.isConnected else { return false }
+            // Return to the event tap right away; CoreAudio calls can be slow.
+            DispatchQueue.main.async { self.setMicMuted(!self.micMuted) }
+            return true
+        }
+        muteShortcut.onTrustChange = { [weak self] allowed in self?.muteShortcutAllowed = allowed }
+        muteShortcutAllowed = muteShortcut.isTrusted
+        muteShortcut.setEnabled(settings.muteShortcut)
         hid.onConnectionChange = { [weak self] connected in
             guard let self else { return }
             lightingConnected = connected
@@ -223,6 +241,9 @@ final class AppModel: ObservableObject {
         micMuted = audio.micMuted ?? false
         checkICUE()
     }
+
+    /// Opens the system prompt for Accessibility access (needed by the mute shortcut).
+    func requestMuteShortcutAccess() { muteShortcut.requestAccess() }
 
     func setLaunchAtLogin(_ on: Bool) {
         do {

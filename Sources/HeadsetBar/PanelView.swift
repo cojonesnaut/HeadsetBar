@@ -243,6 +243,16 @@ struct PanelView: View {
                 Toggle("", isOn: $model.settings.muteLight).toggleStyle(.switch).labelsHidden()
             }
             Divider()
+            ToggleRow(title: "Mute Shortcut", subtitle: "Right ⌘M, from any app",
+                      isOn: $model.settings.muteShortcut)
+            if model.settings.muteShortcut && !model.muteShortcutAllowed {
+                HStack {
+                    Hint("Needs Accessibility access to see keys pressed in other apps.")
+                    Spacer(minLength: 8)
+                    Button("Allow…") { model.requestMuteShortcutAccess() }.controlSize(.small)
+                }
+            }
+            Divider()
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Mute Reminder")
