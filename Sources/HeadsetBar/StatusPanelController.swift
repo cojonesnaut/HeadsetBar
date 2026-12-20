@@ -10,6 +10,7 @@ final class StatusPanelController: NSObject, NSPopoverDelegate {
     private let model: AppModel
     private let presetManager: PresetManagerWindowController
     private var muteObserver: AnyCancellable?
+    private let muteHUD = MuteHUD()
 
     init(model: AppModel) {
         self.model = model
@@ -37,6 +38,12 @@ final class StatusPanelController: NSObject, NSPopoverDelegate {
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] muted in self?.updateIcon(muted: muted) }
+        model.onMuteToggled = { [weak self] muted in self?.muteHUD.show(muted: muted) }
+        // `--show-mute-hud` shows the muted popup, then the unmuted one (for screenshots/debugging).
+        if CommandLine.arguments.contains("--show-mute-hud") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.muteHUD.show(muted: true) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.muteHUD.show(muted: false) }
+        }
         // `--show-panel` opens the popover at launch (handy for screenshots/debugging).
         if CommandLine.arguments.contains("--show-panel") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.toggle() }

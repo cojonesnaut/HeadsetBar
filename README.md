@@ -23,6 +23,7 @@ Uses about 50 MB of memory and well under 1% CPU. The installed app, audio drive
 **Mic**
 - Mute (follows the headset's mute button) and mic level
 - Mute shortcut: right ⌘M toggles mute from any app (left ⌘M still minimizes; needs Accessibility access)
+- A mic icon pops up in the middle of the screen when the shortcut or the headset's button mutes or unmutes
 - Mute reminder: a flash on the logo, a soft sound, or both, at a chosen interval
 - Sidetone on/off and level (silenced automatically while the mic is muted)
 - Menu bar icon turns into a red crossed-out mic while muted

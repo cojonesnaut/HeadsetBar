@@ -161,16 +161,13 @@ final class AppModel: ObservableObject {
         settings = initial
 
         // The headset's mute button only reports presses; we do the muting (as iCUE did).
-        hid.onMuteButton = { [weak self] in
-            guard let self else { return }
-            setMicMuted(!micMuted)
-        }
+        hid.onMuteButton = { [weak self] in self?.toggleMicMute() }
         // Right ⌘M: same as the headset's button. Without a headset the keystroke goes
         // through to the front app (⌘M = minimize) instead.
         muteShortcut.onPress = { [weak self] in
             guard let self, audio.isConnected else { return false }
             // Return to the event tap right away; CoreAudio calls can be slow.
-            DispatchQueue.main.async { self.setMicMuted(!self.micMuted) }
+            DispatchQueue.main.async { self.toggleMicMute() }
             return true
         }
         muteShortcut.onTrustChange = { [weak self] allowed in self?.muteShortcutAllowed = allowed }
@@ -233,6 +230,16 @@ final class AppModel: ObservableObject {
         if muted, audio.isConnected { audio.setSidetoneLevel(0) }  // silence sidetone before the mic flips
         audio.setMicMuted(muted)
         micMuted = audio.micMuted ?? muted
+    }
+
+    /// Set by the menu bar controller: shows the on-screen muted/unmuted popup.
+    var onMuteToggled: ((Bool) -> Void)?
+
+    /// Headset button or shortcut: flip the mute and say so on screen (the panel's own
+    /// switch doesn't need the popup; you're looking at it).
+    private func toggleMicMute() {
+        setMicMuted(!micMuted)
+        onMuteToggled?(micMuted)
     }
 
     func refreshFromDevice() {
