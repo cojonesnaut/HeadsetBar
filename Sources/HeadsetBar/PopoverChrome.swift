@@ -1,10 +1,9 @@
 import AppKit
 import SwiftUI
 
-// The popover's look, shared with CbarDuo: Liquid Glass cards and a sliding glass lens
-// inside a system NSPopover, which supplies the outer glass, arrow and shadow.
-// Sizes, fonts and colors match CbarDuo's PopoverChrome.swift; keep the two in step.
-// Adapted from CbarDuo and Lithe (MIT), see THIRD_PARTY_NOTICES.md.
+// The popover's look: Liquid Glass cards and a sliding glass lens inside a system
+// NSPopover, which supplies the outer glass, arrow and shadow.
+// Adapted from MIT-licensed code, see THIRD_PARTY_NOTICES.md.
 
 enum PopoverStyle {
     static let width: CGFloat = 330
