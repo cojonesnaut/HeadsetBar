@@ -13,10 +13,10 @@ struct EQBands: View {
             ForEach(gains.indices, id: \.self) { i in
                 VStack(spacing: 5) {
                     Text(Self.format(gains[i]))
-                        .foregroundStyle(gains[i] == 0 ? .tertiary : .secondary)
+                        .foregroundStyle(gains[i] == 0 ? PopoverColor.tertiary : PopoverColor.secondary)
                     BandSlider(value: gains[i], height: height) { onChange(i, $0) }
                     Text(EQSettings.label(forBand: i))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(PopoverColor.secondary)
                 }
                 .font(.system(size: 9, weight: .medium))
                 .monospacedDigit()
@@ -40,18 +40,20 @@ private struct BandSlider: View {
 
     var body: some View {
         let offset = CGFloat(value / EQSettings.maxGain) * travel
+        // Same look as FaderSlider, standing up and filled from the 0 dB line.
         ZStack {
-            Capsule().fill(Color.primary.opacity(0.1)).frame(width: 4)
-            Rectangle().fill(Color.primary.opacity(0.3)).frame(width: 12, height: 1)
-            Capsule().fill(Color.accentColor)
-                .frame(width: 4, height: abs(offset))
+            Capsule(style: .continuous).fill(Color.primary.opacity(0.12)).frame(width: knob)
+            Rectangle().fill(Color.primary.opacity(0.3)).frame(width: knob, height: 1)
+            Capsule(style: .continuous).fill(Color.white)
+                .frame(width: knob, height: abs(offset) + knob)
                 .offset(y: -offset / 2)
             Circle()
                 .fill(Color.white)
-                .shadow(color: .black.opacity(0.3), radius: 1.5, y: 0.5)
+                .shadow(color: .black.opacity(0.3), radius: 2, y: 0.5)
                 .frame(width: knob, height: knob)
                 .offset(y: -offset)
         }
+        .compositingGroup()
         .frame(width: 24, height: height)
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 0).onChanged { g in

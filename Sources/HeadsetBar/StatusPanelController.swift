@@ -24,6 +24,7 @@ final class StatusPanelController: NSObject, NSPopoverDelegate {
         let host = NSHostingController(rootView: PanelView(model: model))
         host.sizingOptions = .preferredContentSize  // popover follows the content's size (tabs differ in height)
         popover.contentViewController = host
+        popover.hasFullSizeContent = true            // the content's tint reaches under the arrow
         popover.behavior = .transient                // closes on outside click or Escape
         popover.animates = true
         popover.delegate = self

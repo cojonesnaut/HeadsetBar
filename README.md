@@ -90,4 +90,4 @@ To package it as `build/HeadsetBar-<version>.dmg` with the drag-to-Applications 
 
 ## License
 
-[GPL-3.0](LICENSE)
+[GPL-3.0](LICENSE). The popover's look is adapted from MIT-licensed projects, see [third-party notices](THIRD_PARTY_NOTICES.md).

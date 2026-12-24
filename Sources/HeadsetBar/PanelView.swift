@@ -31,103 +31,73 @@ struct PanelView: View {
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(spacing: PopoverStyle.spacing) {
             header
-            tabBar
+            PopoverTabBar(selection: $tab)
 
             if model.iCUERunning {
-                Card {
-                    Label("iCUE is running and may override these settings. Quit it to avoid conflicts.",
-                          systemImage: "exclamationmark.triangle.fill")
-                        .font(.callout)
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
+                PopoverCard {
+                    PopoverNotice(text: "iCUE is running and may override these settings. Quit it to avoid conflicts.")
                 }
             }
 
             switch tab {
             case .lighting:
-                titled("Lighting") { lightingCard }
+                lightingCard
             case .mic:
-                titled("Microphone") { microphoneCard }
-                titled("Sidetone") { sidetoneCard }
+                microphoneCard
+                sidetoneCard
             case .eq:
-                titled("Equalizer") { eqCard }
+                eqCard
             }
 
             footer
         }
-        .padding(16)
-        .frame(width: 330)
+        .padding(PopoverStyle.padding)
+        .frame(width: PopoverStyle.width)
+        .fixedSize(horizontal: false, vertical: true)
         .focusEffectDisabled()  // no square focus rings around the rounded custom buttons
+        // Pinned to the top: the popover animates its size when the tab changes, and a
+        // centered layout would make the header and tabs jump meanwhile.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .foregroundStyle(PopoverColor.text)
+        .background(PopoverBackdrop())
     }
 
-    // MARK: Header & navigation
+    // MARK: Header
 
+    /// The menu bar icon, the headset's name and a connection pill.
     private var header: some View {
         let connected = model.lightingConnected || model.audioConnected
         return VStack(spacing: 6) {
-            Image(systemName: "headphones")
-                .font(.system(size: 34, weight: .medium))
-                .padding(.top, 4)
+            HeadsetGlyph(muted: model.micMuted)
+                .padding(.top, 2)
+                .accessibilityHidden(true)
             Text("HS80 RGB USB").font(.headline)
-            HStack(spacing: 5) {
-                Circle().fill(connected ? Color.green : Color.secondary).frame(width: 6, height: 6)
-                Text(connected ? "Connected" : "Not connected")
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(Color.primary.opacity(0.06)))
+            PopoverStatusPill(text: connected ? "Connected" : "Not connected", isActive: connected)
         }
         .frame(maxWidth: .infinity)
-    }
-
-    private var tabBar: some View {
-        HStack(spacing: 4) {
-            ForEach(PanelTab.allCases) { t in
-                let selected = tab == t
-                Button { tab = t } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: t.symbol).font(.system(size: 14, weight: .medium))
-                        Text(t.title).font(.callout.weight(.medium))
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 34)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(selected ? Color.accentColor.opacity(0.35) : .clear))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 1.5))
-                    .foregroundStyle(selected ? Color.primary : Color.secondary)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(4)
-        .background(CardBackground(radius: 14))
     }
 
     // MARK: Cards
 
     private var lightingCard: some View {
-        Card {
+        PopoverCard(title: "Lighting", symbol: "lightbulb.max", isAvailable: model.lightingConnected) {
             ToggleRow(title: "Enable Lighting", subtitle: "Logo light on the headset",
                       isOn: $model.settings.lighting.enabled)
-            Divider()
+            PopoverDivider()
             HStack {
-                Text("Effect")
+                Text("Effect").font(PopoverFont.toggle)
                 Spacer(minLength: 8)
                 effectMenu
             }
             lightingOptions
                 .disabled(!model.settings.lighting.enabled)
                 .opacity(model.settings.lighting.enabled ? 1 : 0.5)
-            Divider()
+            PopoverDivider()
             ToggleRow(title: "Off When Idle", subtitle: "When the display sleeps or the Mac locks",
                       isOn: $model.settings.lightsOffWhenIdle)
         }
-        .deviceAvailable(model.lightingConnected)
     }
 
     private var effectMenu: some View {
@@ -153,7 +123,7 @@ struct PanelView: View {
     }
 
     @ViewBuilder private var lightingOptions: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             if model.settings.lighting.mode.usesColor {
                 // Swatches share the row's width equally, so the row can never be wider
                 // than the card (a fixed-width row here used to push the panel content sideways).
@@ -172,6 +142,7 @@ struct PanelView: View {
                     }
                     ColorPicker("", selection: colorBinding, supportsOpacity: false)
                         .labelsHidden()
+                        .controlSize(.small)
                         .fixedSize()
                         .padding(.leading, 6)
                 }
@@ -179,10 +150,12 @@ struct PanelView: View {
 
             if model.settings.lighting.mode.usesTwoColors {
                 HStack(spacing: 10) {
-                    Text("Colors")
+                    Text("Colors").font(PopoverFont.row.weight(.medium))
                     Spacer(minLength: 8)
                     ColorWell(color: $model.settings.lighting.color)
-                    Image(systemName: "arrow.left.and.right").font(.caption).foregroundStyle(.secondary)
+                    Image(systemName: "arrow.left.and.right")
+                        .font(PopoverFont.row)
+                        .foregroundStyle(PopoverColor.secondary)
                     ColorWell(color: $model.settings.lighting.secondColor)
                 }
             }
@@ -191,9 +164,9 @@ struct PanelView: View {
                 PaletteEditor(colors: $model.settings.lighting.palette)
             }
 
-            SliderRow(label: "Brightness", value: $model.settings.lighting.brightness)
+            SliderRow(label: "Brightness", symbol: "sun.max.fill", value: $model.settings.lighting.brightness)
             if model.settings.lighting.mode.usesSpeed {
-                SliderRow(label: "Speed", value: $model.settings.lighting.speed)
+                SliderRow(label: "Speed", symbol: "hare.fill", value: $model.settings.lighting.speed)
             }
             if model.settings.lighting.mode == .audio {
                 Hint(audioReactiveHint)
@@ -213,51 +186,51 @@ struct PanelView: View {
     }
 
     private var sidetoneCard: some View {
-        Card {
+        PopoverCard(title: "Sidetone", symbol: "ear", isAvailable: model.audioConnected) {
             ToggleRow(title: "Enable Sidetone", subtitle: "Hear your own voice in the headset",
                       isOn: $model.settings.sidetoneOn)
-            Divider()
-            SliderRow(label: "Level", value: $model.settings.sidetoneLevel)
+            PopoverDivider()
+            SliderRow(label: "Level", symbol: "ear.fill", value: $model.settings.sidetoneLevel)
                 .disabled(!model.settings.sidetoneOn)
                 .opacity(model.settings.sidetoneOn ? 1 : 0.5)
         }
-        .deviceAvailable(model.audioConnected)
     }
 
     private var microphoneCard: some View {
-        Card {
+        PopoverCard(title: "Microphone", symbol: "mic", isAvailable: model.audioConnected) {
             ToggleRow(title: "Mute Microphone", subtitle: "Follows the headset's mute button too",
                       isOn: Binding(get: { model.micMuted }, set: { model.setMicMuted($0) }))
-            Divider()
-            SliderRow(label: "Level", value: $model.settings.micLevel)
-            Divider()
+            PopoverDivider()
+            SliderRow(label: "Level", symbol: model.micMuted ? "mic.slash.fill" : "mic.fill",
+                      value: $model.settings.micLevel, isMuted: model.micMuted) {
+                model.setMicMuted(!model.micMuted)
+            }
+            .help(model.micMuted ? "Click the microphone to unmute" : "Click the microphone to mute")
+            PopoverDivider()
             HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Mute Light")
-                    Text("Logo color while muted").font(.caption).foregroundStyle(.secondary)
-                }
+                RowTitle(title: "Mute Light", subtitle: "Logo color while muted")
                 Spacer(minLength: 8)
                 ColorWell(color: $model.settings.muteLightColor)
                     .disabled(!model.settings.muteLight)
                     .opacity(model.settings.muteLight ? 1 : 0.4)
-                Toggle("", isOn: $model.settings.muteLight).toggleStyle(.switch).labelsHidden()
+                Toggle("Mute Light", isOn: $model.settings.muteLight)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
             }
-            Divider()
+            PopoverDivider()
             ToggleRow(title: "Mute Shortcut", subtitle: "Right ⌘M, from any app",
                       isOn: $model.settings.muteShortcut)
             if model.settings.muteShortcut && !model.muteShortcutAllowed {
                 HStack {
                     Hint("Needs Accessibility access to see keys pressed in other apps.")
                     Spacer(minLength: 8)
-                    Button("Allow…") { model.requestMuteShortcutAccess() }.controlSize(.small)
+                    SmallButton("Allow…") { model.requestMuteShortcutAccess() }
                 }
             }
-            Divider()
+            PopoverDivider()
             HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Mute Reminder")
-                    Text("While you're muted").font(.caption).foregroundStyle(.secondary)
-                }
+                RowTitle(title: "Mute Reminder", subtitle: "While you're muted")
                 Spacer(minLength: 8)
                 Menu {
                     ForEach(Settings.reminderIntervals, id: \.self) { seconds in
@@ -282,7 +255,6 @@ struct PanelView: View {
                 .fixedSize()
             }
         }
-        .deviceAvailable(model.audioConnected)
     }
 
     private var reminderTitle: String {
@@ -308,68 +280,51 @@ struct PanelView: View {
     }
 
     private var driverCard: some View {
-        Card {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "waveform.badge.plus").font(.title2).foregroundStyle(Color.accentColor)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Install the EQ audio driver")
-                    Text("Adds an “HS80 EQ” output that applies your EQ to every app. Your admin password is needed once. Nothing is recorded.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Button {
-                model.installDriver()
-            } label: {
-                HStack(spacing: 6) {
-                    if model.driverBusy { ProgressView().controlSize(.small) }
-                    Text(model.driverBusy ? "Installing…" : "Install Driver…")
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(model.driverBusy)
+        PopoverCard(title: "Equalizer", symbol: "slider.vertical.3") {
+            RowTitle(title: "Install the EQ audio driver",
+                     subtitle: "Adds an “HS80 EQ” output that applies your EQ to every app. Your admin password is needed once. Nothing is recorded.")
+            PopoverFooterButton(title: model.driverBusy ? "Installing…" : "Install Driver…",
+                                symbol: "waveform.badge.plus") { model.installDriver() }
+                .disabled(model.driverBusy)
             if let message = model.driverMessage { Hint(message) }
         }
     }
 
     private var eqControlsCard: some View {
-        Card {
+        PopoverCard(title: "Equalizer", symbol: "slider.vertical.3", isAvailable: model.audioConnected) {
             ToggleRow(title: "Enable EQ", subtitle: "Applies to everything playing on the headset",
                       isOn: $model.settings.eq.enabled)
             switch model.eqStatus {
             case .headsetMissing:
-                statusLabel("Connect the headset to use EQ.", warning: true)
+                PopoverNotice(text: "Connect the headset to use EQ.")
             case .notRouted:
                 HStack {
-                    statusLabel("Sound isn't going through the EQ output.", warning: true)
+                    PopoverNotice(text: "Sound isn't going through the EQ output.")
                     Spacer(minLength: 4)
-                    Button("Fix") { model.useEQOutput() }.controlSize(.small)
+                    SmallButton("Fix") { model.useEQOutput() }
                 }
             case .active:
-                statusLabel("Playing through HS80 EQ", warning: false)
+                PopoverNotice(text: "Playing through HS80 EQ", isWarning: false)
             default:
                 EmptyView()
             }
             if model.driverUpdateAvailable || model.driverUpdating {
                 HStack {
-                    statusLabel(model.driverUpdating ? "Updating the audio driver…" : "An updated audio driver is ready.",
-                                warning: !model.driverUpdating)
+                    PopoverNotice(text: model.driverUpdating ? "Updating the audio driver…" : "An updated audio driver is ready.",
+                                  isWarning: !model.driverUpdating)
                     Spacer(minLength: 4)
                     if model.driverUpdating {
                         ProgressView().controlSize(.small)
                     } else {
-                        Button("Update Driver…") { model.updateDriverIfNeeded(automatic: false) }
-                            .controlSize(.small)
+                        SmallButton("Update Driver…") { model.updateDriverIfNeeded(automatic: false) }
                             .disabled(model.driverBusy)
                     }
                 }
             }
             if let message = model.driverMessage { Hint(message) }
-            Divider()
+            PopoverDivider()
             HStack {
-                Text("Preset")
+                Text("Preset").font(PopoverFont.toggle)
                 Spacer(minLength: 8)
                 presetMenu
             }
@@ -379,7 +334,6 @@ struct PanelView: View {
             .opacity(model.settings.eq.enabled ? 1 : 0.55)
             Hint("Drag a band to fine-tune. Double-click resets it.")
         }
-        .deviceAvailable(model.audioConnected)
     }
 
     private var presetMenu: some View {
@@ -414,13 +368,6 @@ struct PanelView: View {
         .fixedSize()
     }
 
-    private func statusLabel(_ text: String, warning: Bool) -> some View {
-        Label(text, systemImage: warning ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-            .font(.caption)
-            .foregroundStyle(warning ? Color.orange : Color.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
     @ViewBuilder
     private func presetItem(_ ref: EQPresetRef, title: String) -> some View {
         Button { model.applyEQPreset(ref) } label: {
@@ -432,22 +379,16 @@ struct PanelView: View {
         }
     }
 
-    private func titled<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SectionTitle(title)
-            content()
-        }
-    }
-
     private var footer: some View {
-        HStack(spacing: 10) {
-            FooterButton(title: "Open at Login",
-                         symbol: model.launchAtLogin ? "checkmark.circle.fill" : "circle",
-                         highlighted: model.launchAtLogin) {
+        HStack(spacing: 8) {
+            PopoverFooterButton(title: "Open at Login",
+                                symbol: model.launchAtLogin ? "checkmark.circle.fill" : "circle",
+                                isOn: model.launchAtLogin) {
                 model.setLaunchAtLogin(!model.launchAtLogin)
             }
-            FooterButton(title: "Quit", symbol: "power") { NSApp.terminate(nil) }
+            PopoverFooterButton(title: "Quit", symbol: "power") { NSApp.terminate(nil) }
         }
+        .padding(.top, 2)
     }
 
     private var colorBinding: Binding<Color> {
@@ -466,54 +407,21 @@ struct PanelView: View {
 
 // MARK: - Building blocks
 
-private struct CardBackground: View {
-    var radius: CGFloat = 14
-    var body: some View {
-        RoundedRectangle(cornerRadius: radius, style: .continuous)
-            .fill(Color.primary.opacity(0.05))
-            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.09)))
-    }
-}
+/// The menu bar icon, large: a ring with the headset inside, or a red crossed-out mic while
+/// muted. Same proportions as `StatusPanelController.menuBarIcon`.
+private struct HeadsetGlyph: View {
+    let muted: Bool
+    private let size: CGFloat = 40
 
-private struct Card<Content: View>: View {
-    @ViewBuilder var content: Content
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) { content }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(CardBackground())
-    }
-}
-
-private struct SectionTitle: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-    var body: some View {
-        Text(text.uppercased())
-            .font(.caption.weight(.semibold))
-            .tracking(0.8)
-            .foregroundStyle(.secondary)
-            .padding(.leading, 2)
-    }
-}
-
-private struct Chip: View {
-    let title: String
-    let selected: Bool
-    let action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.callout.weight(.medium))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity, minHeight: 28)
-                .background(Capsule().fill(selected ? Color.accentColor : Color.primary.opacity(0.07)))
-                .foregroundStyle(selected ? Color.white : Color.primary)
-                .contentShape(Capsule())
+        let scale = size / 18
+        ZStack {
+            Circle().inset(by: 1.2 * scale).stroke(lineWidth: 1.4 * scale)
+            Image(systemName: muted ? "mic.slash.fill" : "headphones")
+                .font(.system(size: (muted ? 9.5 : 10.5) * scale, weight: .bold))
         }
-        .buttonStyle(.plain)
+        .foregroundStyle(muted ? Color.red : PopoverColor.text)
+        .frame(width: size, height: size)
     }
 }
 
@@ -542,7 +450,7 @@ private struct PaletteEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Text("Colors")
+                Text("Colors").font(PopoverFont.row.weight(.medium))
                 Spacer(minLength: 4)
                 if colors.count > 2 {
                     iconButton("minus") { colors.removeLast() }
@@ -566,64 +474,88 @@ private struct PaletteEditor: View {
     private func iconButton(_ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 10, weight: .bold))
+                .font(PopoverFont.accessory)
+                .foregroundStyle(PopoverColor.secondary)
                 .frame(width: 20, height: 20)
-                .background(Circle().fill(Color.primary.opacity(0.08)))
+                .background(PopoverColor.wash, in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
     }
 }
 
-/// Capsule label for the dropdown menus (EQ preset, lighting effect).
+/// Label for the dropdown menus (EQ preset, lighting effect, mute reminder).
 private struct MenuPill: View {
     let symbol: String
     let title: String
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             Image(systemName: symbol)
             Text(title).lineLimit(1)
-            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+            Image(systemName: "chevron.down").font(PopoverFont.accessory)
         }
-        .font(.callout.weight(.medium))
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(Capsule().fill(Color.primary.opacity(0.08)))
-        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1)))
-        .contentShape(Capsule())
+        .font(PopoverFont.value)
+        .foregroundStyle(PopoverColor.secondary)
+        .padding(.horizontal, 8)
+        .frame(minHeight: 22)
+        .background(PopoverColor.wash, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .contentShape(Rectangle())
     }
 }
 
+/// A slider under its name and percentage.
 private struct SliderRow: View {
     let label: String
+    let symbol: String
     @Binding var value: Double
+    var isMuted = false
+    var onIconTap: (() -> Void)?
+
     var body: some View {
-        HStack(spacing: 10) {
-            Text(label).frame(width: 74, alignment: .leading)
-            Slider(value: $value, in: 0...1).controlSize(.small)
-            Text("\(Int((value * 100).rounded()))%")
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .frame(width: 38, alignment: .trailing)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(label).font(PopoverFont.row.weight(.medium))
+                Spacer(minLength: 6)
+                Text("\(Int((value * 100).rounded()))%")
+                    .font(PopoverFont.note)
+                    .foregroundStyle(PopoverColor.secondary)
+                    .monospacedDigit()
+            }
+            .accessibilityHidden(true)
+            FaderSlider(value: $value, symbol: symbol, isMuted: isMuted, onIconTap: onIconTap)
+                .accessibilityLabel(label)
         }
-        .font(.callout)
+    }
+}
+
+/// The name of a setting and what it does.
+private struct RowTitle: View {
+    let title: String
+    let subtitle: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(PopoverFont.toggle)
+            Text(subtitle)
+                .font(PopoverFont.toggleNote)
+                .foregroundStyle(PopoverColor.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
 private struct ToggleRow: View {
     let title: String
-    var subtitle: String?
+    let subtitle: String
     @Binding var isOn: Bool
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                if let subtitle {
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
-                }
-            }
+        HStack(spacing: 10) {
+            RowTitle(title: title, subtitle: subtitle).accessibilityHidden(true)
             Spacer(minLength: 8)
-            Toggle("", isOn: $isOn).toggleStyle(.switch).labelsHidden()
+            Toggle(title, isOn: $isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .accessibilityHint(subtitle)
         }
     }
 }
@@ -632,33 +564,28 @@ private struct Hint: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
-        Text(text).font(.caption).foregroundStyle(.tertiary)
+        Text(text)
+            .font(PopoverFont.note)
+            .foregroundStyle(PopoverColor.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
-private struct FooterButton: View {
+/// Glass button at the end of a row, e.g. "Allow…".
+private struct SmallButton: View {
     let title: String
-    let symbol: String
-    var highlighted = false
     let action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: symbol).foregroundStyle(highlighted ? Color.accentColor : Color.primary)
-                Text(title)
-            }
-            .font(.callout.weight(.medium))
-            .frame(maxWidth: .infinity, minHeight: 32)
-            .background(CardBackground(radius: 10))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+    init(_ title: String, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
     }
-}
-
-private extension View {
-    /// Dims and disables a card while the headset (or that part of it) isn't connected.
-    func deviceAvailable(_ available: Bool) -> some View {
-        disabled(!available).opacity(available ? 1 : 0.45)
+    var body: some View {
+        Button(title, action: action)
+            .font(PopoverFont.value)
+            .foregroundStyle(PopoverColor.secondary)
+            .buttonStyle(.glass)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+            .fixedSize()
     }
 }

@@ -22,6 +22,7 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/Driver"
 cp "$bin/HeadsetBar" "$app/Contents/MacOS/HeadsetBar"
 cp "$bin/hs80ctl" build/hs80ctl
+cp THIRD_PARTY_NOTICES.md "$app/Contents/Resources/"
 
 # Everything the installer needs, run from inside the app with an admin prompt.
 ditto "$driver" "$app/Contents/Resources/Driver/HeadsetBarAudio.driver"
