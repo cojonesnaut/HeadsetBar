@@ -370,25 +370,35 @@ struct PopoverTabBar: View {
                                                 width: size.width, height: size.height),
                             cornerRadius: size.height / 2, style: .continuous)
             }
-            let plain = tabs.map { context.resolveSymbol(id: ItemID(tab: $0, picked: false)) }
-            let picked = tabs.map { context.resolveSymbol(id: ItemID(tab: $0, picked: true)) }
-            func draw(_ context: GraphicsContext, _ items: [GraphicsContext.ResolvedSymbol?], scale: CGFloat) {
-                for (index, item) in items.enumerated() {
-                    guard let item else { continue }
-                    let size = CGSize(width: item.size.width * scale, height: item.size.height * scale)
-                    context.draw(item, in: CGRect(x: (CGFloat(index) + 0.5) * slot - size.width / 2,
-                                                  y: middle.y - size.height / 2, width: size.width, height: size.height))
+            func place(_ index: Int, _ size: CGSize, scale: CGFloat = 1) -> CGRect {
+                CGRect(x: (CGFloat(index) + 0.5) * slot - size.width * scale / 2,
+                       y: middle.y - size.height * scale / 2, width: size.width * scale, height: size.height * scale)
+            }
+            func drawText(_ context: GraphicsContext, picked: Bool) {
+                for (index, tab) in tabs.enumerated() {
+                    guard let item = context.resolveSymbol(id: ItemID(tab: tab, picked: picked)) else { continue }
+                    context.draw(item, in: place(index, item.size))
+                }
+            }
+            let pictures = tabs.map { tab in
+                var picture = context.resolve(Self.pictures[tab] ?? Image(systemName: tab.symbol))
+                picture.shading = .color(.accentColor)
+                return picture
+            }
+            func drawPictures(_ context: GraphicsContext) {
+                for (index, picture) in pictures.enumerated() {
+                    context.draw(picture, in: place(index, picture.size, scale: enlarged))
                 }
             }
 
             var outside = context
             outside.clip(to: capsule(inset: 0), options: .inverse)
-            draw(outside, plain, scale: 1)
+            drawText(outside, picked: false)
 
             let rim = 10 * bend
             var inside = context
             inside.clip(to: capsule(inset: rim))
-            draw(inside, picked, scale: enlarged)
+            if state.lift == 0 { drawText(inside, picked: true) } else { drawPictures(inside) }
 
             // The rim bends light like the edge of a thick lens: the closer to the edge, the
             // further in it shows, so what's under it curls. Drawn as thin rings, each enlarged a
@@ -407,13 +417,13 @@ struct PopoverTabBar: View {
                 edge.translateBy(x: middle.x, y: middle.y)
                 edge.scaleBy(x: half.width / (half.width - 13 * bent), y: half.height / (half.height - 7 * bent))
                 edge.translateBy(x: -middle.x, y: -middle.y)
-                draw(edge, picked, scale: enlarged)
+                drawPictures(edge)
             }
         } symbols: {
             ForEach(tabs) { tab in
-                item(tab).foregroundStyle(PopoverColor.text).tag(ItemID(tab: tab, picked: false))
+                Self.item(tab).foregroundStyle(PopoverColor.text).tag(ItemID(tab: tab, picked: false))
                 // The accent color from System Settings.
-                item(tab).foregroundStyle(Color.accentColor).tag(ItemID(tab: tab, picked: true))
+                Self.item(tab).foregroundStyle(Color.accentColor).tag(ItemID(tab: tab, picked: true))
             }
         }
         .padding(.horizontal, -Self.overflow.width)
@@ -427,7 +437,20 @@ struct PopoverTabBar: View {
         let picked: Bool
     }
 
-    private func item(_ tab: PanelTab) -> some View {
+    /// The items as stencils, for the lens to draw at ever-changing sizes. As text, each size
+    /// would leave its own glyphs in the system's font cache for good: 60 MB after a few clicks.
+    private static let pictures: [PanelTab: Image] = {
+        let scale: CGFloat = 4  // sharp when enlarged on a Retina screen
+        return Dictionary(uniqueKeysWithValues: PanelTab.allCases.compactMap { tab in
+            let renderer = ImageRenderer(content: item(tab).foregroundStyle(.black))
+            renderer.scale = scale
+            return renderer.cgImage.map {
+                (tab, Image(decorative: $0, scale: scale).renderingMode(.template).interpolation(.high))
+            }
+        })
+    }()
+
+    private static func item(_ tab: PanelTab) -> some View {
         VStack(spacing: 3) {
             Image(systemName: tab.symbol)
                 .font(PopoverFont.tabIcon)
