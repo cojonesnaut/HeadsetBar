@@ -52,10 +52,6 @@ enum PopoverColor {
 
 /// The soft tint over the popover's own glass. Keeps the desktop behind it soft and text readable.
 struct PopoverBackdrop: View {
-    /// The Liquid Glass slider in System Settings > Appearance, 0 (clear) to 1 (tinted). System
-    /// glass follows it by itself; this tint has to look. There is no API for it, so without
-    /// the value it's as if fully tinted.
-    @AppStorage("NSGlassTintAmount") private var glassTint = 1.0
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -64,8 +60,7 @@ struct PopoverBackdrop: View {
             if reduceTransparency {
                 Color(nsColor: .windowBackgroundColor)
             } else {
-                let amount = 0.45 + 0.55 * min(max(glassTint, 0), 1)
-                colorScheme == .dark ? Color.black.opacity(0.4 * amount) : Color.white.opacity(0.45 * amount)
+                colorScheme == .dark ? Color.black.opacity(0.4) : Color.white.opacity(0.45)
             }
         }
         .ignoresSafeArea()  // under the arrow too
@@ -277,219 +272,70 @@ struct FaderSlider: View {
 
 // MARK: - Tabs
 
-/// The tabs in a glass capsule, each a solid icon over its name. The one picked sits in a pill
-/// sunk into the bar. Pressing lifts the pill off as a glass lens that follows the pointer,
-/// colors and enlarges what it passes over, and sinks into the tab it's let go on.
-/// Moves the same with Reduce Motion on, by choice: it's small and only follows the pointer.
+/// The tabs in a glass capsule, each a solid icon over its name. A dark pill sunk into the
+/// glass slides to the one picked, and can be dragged there too.
 struct PopoverTabBar: View {
     @Binding var selection: PanelTab
 
-    @StateObject private var lens = LensMotion()
+    /// Where the pointer holds the pill, from the left of the first tab.
+    @State private var held: CGFloat?
     @State private var width: CGFloat = 0
-    /// Also turns off when a press is cut short.
-    @GestureState private var isPressed = false
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
     private let tabs = PanelTab.allCases
-    private static let height: CGFloat = 44
     private static let inset: CGFloat = 4
-    /// How far the lens may reach past the tabs on each side.
-    private static let overflow = CGSize(width: 24, height: 16)
-
-    private var slot: CGFloat { width / CGFloat(tabs.count) }
+    private static let slide = Animation.spring(response: 0.42, dampingFraction: 0.8)
 
     var body: some View {
-        ZStack {
-            pill
-            if !reduceTransparency, lens.state.lift > 0.01 { glass }
-            items
-            buttons
-        }
-        .frame(height: Self.height)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
-            width = $0
-            lens.place(at: middle(of: selection))
-        }
-        .padding(Self.inset)
-        .background { Color.clear.popoverGlass(Capsule()) }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0)
-                .updating($isPressed) { _, isPressed, _ in isPressed = true }
-                .onChanged { lens.hold(at: min(max($0.location.x - Self.inset, slot / 2), width - slot / 2)) }
-                .onEnded { selection = tab(at: $0.location.x - Self.inset) }
-        )
-        .onChange(of: isPressed) { _, isPressed in
-            if !isPressed { lens.release(to: middle(of: selection)) }
-        }
-        .onChange(of: selection) { _, tab in lens.release(to: middle(of: tab)) }
-        // Closing the popover in the middle of a press never ends the press, and the view stays
-        // alive for the next time.
-        .onReceive(NotificationCenter.default.publisher(for: NSPopover.didCloseNotification)) { _ in
-            lens.place(at: middle(of: selection))
-        }
-        .zIndex(1)  // the lens reaches over the card below
-    }
-
-    // MARK: Layers, from the bottom up
-
-    /// Where the picked tab rests. Makes way for the glass as the lens lifts off.
-    private var pill: some View {
-        Capsule()
-            .fill(Color.black.opacity(colorScheme == .dark ? 0.5 : 0.08))
-            .opacity(reduceTransparency ? 1 : 1 - min(max(lens.state.lift, 0), 1))
-            .frame(width: lensSize.width, height: lensSize.height)
-            .position(x: lens.state.center, y: Self.height / 2)
-    }
-
-    /// System glass, so it follows the Liquid Glass slider in System Settings by itself.
-    private var glass: some View {
-        Color.clear
-            .frame(width: lensSize.width, height: lensSize.height)
-            .glassEffect(.clear.tint(colorScheme == .dark ? .black.opacity(0.35) : nil), in: Capsule())
-            .overlay {
-                if contrast == .increased { Capsule().stroke(Color.primary.opacity(0.55), lineWidth: 1) }
-            }
-            .opacity(min(max(lens.state.lift * 2, 0), 1))
-            .position(x: lens.state.center, y: Self.height / 2)
-    }
-
-    /// The icons and names, drawn over the glass: a high Liquid Glass setting frosts whatever
-    /// is under it, so the lens' coloring, enlarging and bent edge are drawn here instead.
-    private var items: some View {
-        let state = lens.state, lensSize = lensSize, slot = slot
-        let bend = reduceTransparency ? 0 : min(max(state.lift, 0), 1)
-        let enlarged = 1 + 0.17 * max(state.lift, 0)
-        return Canvas { context, _ in
-            context.translateBy(x: Self.overflow.width, y: Self.overflow.height)
-            let middle = CGPoint(x: state.center, y: Self.height / 2)
-            func capsule(inset: CGFloat) -> Path {
-                let size = CGSize(width: max(lensSize.width - inset * 2, 0), height: max(lensSize.height - inset * 2, 0))
-                return Path(roundedRect: CGRect(x: middle.x - size.width / 2, y: middle.y - size.height / 2,
-                                                width: size.width, height: size.height),
-                            cornerRadius: size.height / 2, style: .continuous)
-            }
-            func place(_ index: Int, _ size: CGSize, scale: CGFloat = 1) -> CGRect {
-                CGRect(x: (CGFloat(index) + 0.5) * slot - size.width * scale / 2,
-                       y: middle.y - size.height * scale / 2, width: size.width * scale, height: size.height * scale)
-            }
-            func drawText(_ context: GraphicsContext, picked: Bool) {
-                for (index, tab) in tabs.enumerated() {
-                    guard let item = context.resolveSymbol(id: ItemID(tab: tab, picked: picked)) else { continue }
-                    context.draw(item, in: place(index, item.size))
-                }
-            }
-            let pictures = tabs.map { tab in
-                var picture = context.resolve(Self.pictures[tab] ?? Image(systemName: tab.symbol))
-                picture.shading = .color(.accentColor)
-                return picture
-            }
-            func drawPictures(_ context: GraphicsContext) {
-                for (index, picture) in pictures.enumerated() {
-                    context.draw(picture, in: place(index, picture.size, scale: enlarged))
-                }
-            }
-
-            var outside = context
-            outside.clip(to: capsule(inset: 0), options: .inverse)
-            drawText(outside, picked: false)
-
-            let rim = 10 * bend
-            var inside = context
-            inside.clip(to: capsule(inset: rim))
-            if state.lift == 0 { drawText(inside, picked: true) } else { drawPictures(inside) }
-
-            // The rim bends light like the edge of a thick lens: the closer to the edge, the
-            // further in it shows, so what's under it curls. Drawn as thin rings, each enlarged a
-            // bit more than the last. Less so up and down, where a still lens should stay clear.
-            let rings = rim > 1 ? 28 : 0
-            let ringWidth = rim / 28
-            for ring in 0..<rings {
-                let depth = ringWidth * CGFloat(ring)
-                var band = capsule(inset: depth)
-                band.addPath(capsule(inset: depth + ringWidth + 0.1))
-                let bent = pow(1 - depth / rim, 2) * bend
-                let half = CGSize(width: lensSize.width / 2 - depth, height: lensSize.height / 2 - depth)
-                guard half.width > 20, half.height > 14 else { continue }
-                var edge = context
-                edge.clip(to: band, style: FillStyle(eoFill: true))
-                edge.translateBy(x: middle.x, y: middle.y)
-                edge.scaleBy(x: half.width / (half.width - 13 * bent), y: half.height / (half.height - 7 * bent))
-                edge.translateBy(x: -middle.x, y: -middle.y)
-                drawPictures(edge)
-            }
-        } symbols: {
-            ForEach(tabs) { tab in
-                Self.item(tab).foregroundStyle(PopoverColor.text).tag(ItemID(tab: tab, picked: false))
-                // The accent color from System Settings.
-                Self.item(tab).foregroundStyle(Color.accentColor).tag(ItemID(tab: tab, picked: true))
-            }
-        }
-        .padding(.horizontal, -Self.overflow.width)
-        .padding(.vertical, -Self.overflow.height)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
-    private struct ItemID: Hashable {
-        let tab: PanelTab
-        let picked: Bool
-    }
-
-    /// The items as stencils, for the lens to draw at ever-changing sizes. As text, each size
-    /// would leave its own glyphs in the system's font cache for good: 60 MB after a few clicks.
-    private static let pictures: [PanelTab: Image] = {
-        let scale: CGFloat = 4  // sharp when enlarged on a Retina screen
-        return Dictionary(uniqueKeysWithValues: PanelTab.allCases.compactMap { tab in
-            let renderer = ImageRenderer(content: item(tab).foregroundStyle(.black))
-            renderer.scale = scale
-            return renderer.cgImage.map {
-                (tab, Image(decorative: $0, scale: scale).renderingMode(.template).interpolation(.high))
-            }
-        })
-    }()
-
-    private static func item(_ tab: PanelTab) -> some View {
-        VStack(spacing: 3) {
-            Image(systemName: tab.symbol)
-                .font(PopoverFont.tabIcon)
-                .symbolVariant(.fill)
-                .frame(height: 20)
-            Text(tab.title).font(PopoverFont.tabTitle)
-        }
-    }
-
-    /// What is clicked, and what VoiceOver and the keyboard use.
-    private var buttons: some View {
+        let shown = held.map(tab(at:)) ?? selection
         HStack(spacing: 0) {
-            ForEach(tabs) { tab in
-                Button { selection = tab } label: {
-                    Color.clear.contentShape(Rectangle())
+            ForEach(tabs) { tab in button(tab, isSelected: tab == shown) }
+        }
+        .background(alignment: .leading) { pill }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .padding(Self.inset)
+        .popoverGlass(Capsule())
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 5)
+                .onChanged { held = $0.location.x - Self.inset }
+                .onEnded {
+                    selection = tab(at: $0.location.x - Self.inset)
+                    held = nil
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(tab.title)
-                .accessibilityAddTraits(tab == selection ? .isSelected : [])
+        )
+    }
+
+    private func button(_ tab: PanelTab, isSelected: Bool) -> some View {
+        Button { selection = tab } label: {
+            VStack(spacing: 3) {
+                Image(systemName: tab.symbol)
+                    .font(PopoverFont.tabIcon)
+                    .symbolVariant(.fill)
+                    .frame(height: 20)
+                    .accessibilityHidden(true)
+                Text(tab.title).font(PopoverFont.tabTitle)
             }
+            // The accent color from System Settings.
+            .foregroundStyle(isSelected ? Color.accentColor : PopoverColor.text)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    // MARK: Geometry
-
-    /// The pill at rest, taller than the bar when lifted, long and flat when moving fast.
-    private var lensSize: CGSize {
-        let lift = lens.state.lift, stretch = lens.state.stretch * min(max(lift, 0), 1)
-        let lifted = CGSize(width: slot * 1.08, height: 64)
-        let moving = CGSize(width: slot * 1.2, height: 58)
-        func mix(_ rest: CGFloat, _ lifted: CGFloat, _ moving: CGFloat) -> CGFloat {
-            max(rest + (lifted - rest) * lift + (moving - lifted) * stretch, 0)
-        }
-        return CGSize(width: mix(slot, lifted.width, moving.width),
-                      height: mix(Self.height, lifted.height, moving.height))
-    }
-
-    private func middle(of tab: PanelTab) -> CGFloat {
-        (CGFloat(tabs.firstIndex(of: tab) ?? 0) + 0.5) * slot
+    private var pill: some View {
+        let slot = width / CGFloat(tabs.count)
+        let resting = CGFloat(tabs.firstIndex(of: selection) ?? 0) * slot
+        let x = held.map { min(max($0 - slot / 2, 0), max(width - slot, 0)) } ?? resting
+        return Capsule()
+            .fill(Color.black.opacity(colorScheme == .dark ? 0.5 : 0.08))
+            .frame(width: slot)
+            .offset(x: x)
+            // Only the pill: switching tabs also resizes the popover, and animating
+            // the icons along with it would make them bounce.
+            .animation(reduceMotion ? nil : held == nil ? Self.slide : .interactiveSpring, value: x)
     }
 
     /// The tab under a point of the bar, or the nearest one beside it.
