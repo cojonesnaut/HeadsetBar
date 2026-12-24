@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-// The popover's look: Liquid Glass cards and a sliding glass lens inside a system
-// NSPopover, which supplies the outer glass, arrow and shadow.
+// The popover's look: Liquid Glass cards and a tab bar inside a system NSPopover,
+// which supplies the outer glass, arrow and shadow.
 // Adapted from MIT-licensed code, see THIRD_PARTY_NOTICES.md.
 
 enum PopoverStyle {
@@ -29,6 +29,9 @@ enum PopoverFont {
     static let footerIcon = Font.system(size: 11, weight: .medium)
     /// Disclosure chevrons.
     static let accessory = Font.system(size: 9, weight: .semibold)
+    /// Icons and names in the tab bar.
+    static let tabIcon = Font.system(size: 16, weight: .medium)
+    static let tabTitle = Font.system(size: 10, weight: .medium)
 }
 
 /// Not SwiftUI's own `.secondary`, which glass makes much fainter.
@@ -66,7 +69,6 @@ struct PopoverBackdrop: View {
 
 private struct PopoverGlass<S: Shape>: ViewModifier {
     let shape: S
-    let isLens: Bool
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
@@ -79,7 +81,7 @@ private struct PopoverGlass<S: Shape>: ViewModifier {
             }
         } else {
             content
-                .glassEffect(.regular.interactive(isLens), in: shape)
+                .glassEffect(.regular, in: shape)
                 .overlay {
                     if contrast == .increased { shape.stroke(Color.primary.opacity(0.55), lineWidth: 1) }
                 }
@@ -88,9 +90,9 @@ private struct PopoverGlass<S: Shape>: ViewModifier {
 }
 
 extension View {
-    /// Puts this view on Liquid Glass. A lens is the selection that slides between options.
-    func popoverGlass<S: Shape>(_ shape: S, isLens: Bool = false) -> some View {
-        modifier(PopoverGlass(shape: shape, isLens: isLens))
+    /// Puts this view on Liquid Glass.
+    func popoverGlass<S: Shape>(_ shape: S) -> some View {
+        modifier(PopoverGlass(shape: shape))
     }
 }
 
@@ -270,15 +272,16 @@ struct FaderSlider: View {
 
 // MARK: - Tabs
 
-/// The tabs in a glass capsule, with a lens that slides to the one picked.
-/// The lens can be dragged there too.
+/// The tabs in a glass capsule, each a solid icon over its name. A dark pill sunk into the
+/// glass slides to the one picked, and can be dragged there too.
 struct PopoverTabBar: View {
     @Binding var selection: PanelTab
 
-    /// Where the pointer holds the lens, from the left of the first tab.
+    /// Where the pointer holds the pill, from the left of the first tab.
     @State private var held: CGFloat?
     @State private var width: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     private let tabs = PanelTab.allCases
     private static let inset: CGFloat = 4
@@ -289,7 +292,7 @@ struct PopoverTabBar: View {
         HStack(spacing: 0) {
             ForEach(tabs) { tab in button(tab, isSelected: tab == shown) }
         }
-        .background(alignment: .leading) { lens }
+        .background(alignment: .leading) { pill }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .padding(Self.inset)
         .popoverGlass(Capsule())
@@ -305,28 +308,32 @@ struct PopoverTabBar: View {
 
     private func button(_ tab: PanelTab, isSelected: Bool) -> some View {
         Button { selection = tab } label: {
-            Image(systemName: tab.symbol)
-                .font(.system(size: 15, weight: .regular))
-                .symbolVariant(isSelected ? .fill : .none)
-                .foregroundStyle(isSelected ? Color.accentColor : PopoverColor.secondary)
-                .frame(maxWidth: .infinity, minHeight: 34)
-                .contentShape(Rectangle())
+            VStack(spacing: 3) {
+                Image(systemName: tab.symbol)
+                    .font(PopoverFont.tabIcon)
+                    .symbolVariant(.fill)
+                    .frame(height: 20)
+                    .accessibilityHidden(true)
+                Text(tab.title).font(PopoverFont.tabTitle)
+            }
+            // The accent color from System Settings.
+            .foregroundStyle(isSelected ? Color.accentColor : PopoverColor.text)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(tab.title)
-        .accessibilityLabel(tab.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    private var lens: some View {
+    private var pill: some View {
         let slot = width / CGFloat(tabs.count)
         let resting = CGFloat(tabs.firstIndex(of: selection) ?? 0) * slot
         let x = held.map { min(max($0 - slot / 2, 0), max(width - slot, 0)) } ?? resting
-        return Color.clear
-            .popoverGlass(Capsule(), isLens: true)
+        return Capsule()
+            .fill(Color.black.opacity(colorScheme == .dark ? 0.5 : 0.08))
             .frame(width: slot)
             .offset(x: x)
-            // Only the lens: switching tabs also resizes the popover, and animating
+            // Only the pill: switching tabs also resizes the popover, and animating
             // the icons along with it would make them bounce.
             .animation(reduceMotion ? nil : held == nil ? Self.slide : .interactiveSpring, value: x)
     }
