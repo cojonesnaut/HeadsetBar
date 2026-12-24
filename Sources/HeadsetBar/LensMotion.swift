@@ -26,9 +26,9 @@ final class LensMotion: NSObject, ObservableObject {
     private var lastStep: CFTimeInterval = 0
 
     /// Speed in points per second at which the lens is fully stretched.
-    private static let fullStretchSpeed: CGFloat = 600
+    private static let fullStretchSpeed: CGFloat = 1100
     /// How long the lens takes from tab to tab. Longer is slower.
-    private static let travelResponse: CGFloat = 0.54
+    private static let travelResponse: CGFloat = 0.29
 
     /// Puts the lens at rest somewhere at once.
     func place(at x: CGFloat) {
@@ -101,9 +101,9 @@ final class LensMotion: NSObject, ObservableObject {
         if isHeld, abs(center.value - target) < 8 { isCaught = true }
         center.step(to: target, response: isCaught ? 0.2 : Self.travelResponse, damping: 0.9, dt)
         let isMoving = abs(center.value - target) > 5 || abs(center.speed) > 60
-        lift.step(to: isHeld || isMoving ? 1 : 0, response: 0.32, damping: 0.9, dt)
+        lift.step(to: isHeld || isMoving ? 1 : 0, response: 0.18, damping: 0.9, dt)
         let pull = min(abs(center.speed) / Self.fullStretchSpeed, 1)
-        stretch.step(to: pull, response: 0.24, damping: 0.85, dt)
+        stretch.step(to: pull, response: 0.13, damping: 0.85, dt)
     }
 }
 
